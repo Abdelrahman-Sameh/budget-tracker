@@ -86,6 +86,16 @@ function worth(date=today()){
   }
   return{...g,total:g.gold+g.fx+g.cash,missing:[...new Set(missing)]};
 }
+// What everything would bring at today's Egyptian prices, with nothing taken off. Null until every price is known.
+function egyptWorth(){
+  let total=0,time=null;
+  for(const a of live(S.accounts)){
+    const b=balance(a);if(!b)continue;if(a.unit==='EGP'){total+=b;continue}
+    const g=isGold(a.unit),x=prices.egypt(g?'G24':a.unit);if(!x)return null;
+    total+=b*x.p*(g?Number(a.unit.slice(1))/24:1);if(!time||x.t<time)time=x.t;
+  }
+  return time&&{total,time};
+}
 const inEgp=t=>t.amount*(price(byId('accounts',t.acct)?.unit||'EGP',t.date)??0);
 function monthSum(m,type){
   const by={};let total=0;
@@ -186,7 +196,7 @@ const F={
   save:async(v,id)=>{need(v.name.trim(),'Give it a name.');const amount=pos(v.amount,'Amount');dateOk(v.next);need(byId('accounts',v.acct),'Choose an account.');const old=byId('recur',id);
    return[await save('recur',id,{name:v.name.trim(),type:v.type,amount,acct:v.acct,cat:(v.type==='expense'?v.catE:v.catI)||null,every:v.every,next:v.next,day:old?.next===v.next?old.day:Number(v.next.slice(8))})]}},
  rates:{title:v=>UNITS[v.unit]+' price',init:x=>({...x,deduct:String(x.deduct??prices.deduct(x.unit)),own:''}),
-  fields:v=>[{n:'mode',l:'Use',o:[['live','The lowest price (cautious)'],...(['G24','EUR','USD'].includes(v.unit)?[['edahab','eDahab']]:[]),['manual','My own price']]},
+  fields:v=>[{n:'mode',l:'Use',o:[['live','The lowest price (cautious)'],...(v.unit==='G24'?[['edahab','What gold shops pay (eDahab)']]:['EUR','USD'].includes(v.unit)?[['bank','What Egyptian banks pay']]:[]),['manual','My own price']]},
    {n:'deduct',l:'Take off, in EGP',num:1,when:v=>v.mode!=='manual',hint:v=>{const n=num(v.deduct),q=isNaN(n)?null:prices.quote(v.unit,{mode:v.mode,deduct:n});return q?'gives '+nf(q.price)+' EGP':''}},
    {n:'own',l:'EGP for one unit (one gram for gold)',num:1,when:v=>v.mode==='manual'}],
   save:async(v,id,init)=>{const u=init.unit,own=v.mode==='manual'?pos(v.own,'Price'):0,deduct=num(v.deduct);need(deduct>=0,'The amount to take off must be zero or more.');
@@ -309,8 +319,8 @@ const dueRow=r=>`<li class="wrapm"><div class="main">${esc(r.name)}<div class="s
 const tm=x=>x?new Date(x).toLocaleString('en-GB',{day:'numeric',month:'short',hour:'2-digit',minute:'2-digit'}):'never';
 function livePanel(){
   const held=live(S.accounts).filter(a=>a.unit!=='EGP').map(a=>isGold(a.unit)?'G24':a.unit),s=prices.status();
-  return`<div class="head"><h2>Prices now</h2>${btn('refresh','Refresh')}</div><p class="soft">Gold is read live each minute while the app is open. Currencies were last collected ${s.published?tm(s.published):'never'}.</p><ul class="list" style="margin-top:12px">${[...new Set(['G24','EUR','USD',...held])].map(u=>{const x=rule(u),q=prices.quote(u,x),p=price(u,today());
-   return`<li class="wrapm"><div class="main">${esc(UNITS[u])}<div class="small">${x.mode==='manual'?'Your own price.':q?(q.wide?'':esc(q.source)+(q.cut?', minus '+nf(q.cut)+' EGP':'')+'. Price from '+tm(q.time)+'.'):'No source answered, so the last saved price is used.'}${q?' '+q.all.map(z=>(z.k==='edahab'?'eDahab ':'World ')+nf(z.p)).join(', ')+'.':''}</div>${q?.wide?'<div class="small bad">The sources differ by more than 5%, so check this price.</div>':''}</div><div class="amt">${p===null?'No price':nf(p)+' EGP'}</div><div class="row">${btn('rate','Change',u)}</div></li>`}).join('')}</ul>`}
+  return`<div class="head"><h2>Prices now</h2>${btn('refresh','Refresh')}</div><p class="soft">World gold, euro and dollar prices are read each minute while the app is open. Egyptian bank and gold shop prices were last collected ${s.published?tm(s.published):'never'}.${prices.jobPage?` <a href="${esc(prices.jobPage)}" target="_blank" rel="noopener">Collect them now</a>: press Run workflow there, and they arrive in about 5 minutes.`:''}</p><ul class="list" style="margin-top:12px">${[...new Set(['G24','EUR','USD',...held])].map(u=>{const x=rule(u),q=prices.quote(u,x),p=price(u,today());
+   return`<li class="wrapm"><div class="main">${esc(UNITS[u])}<div class="small">${x.mode==='manual'?'Your own price.':q?(q.wide?'':esc(q.source)+(q.cut?', minus '+nf(q.cut)+' EGP':'')+'. Price from '+tm(q.time)+'.'):'No source answered, so the last saved price is used.'}${q?' '+q.all.map(z=>({edahab:'Gold shops pay ',bank:'Banks pay ',world:'World '})[z.k]+nf(z.p)).join(', ')+'.':''}</div>${q?.wide?'<div class="small bad">The sources differ by more than 5%, so check this price.</div>':''}</div><div class="amt">${p===null?'No price':nf(p)+' EGP'}</div><div class="row">${btn('rate','Change',u)}</div></li>`}).join('')}</ul>`}
 let trendRows=[];
 // One line per chart: each price has its own scale, so they are never drawn on top of each other.
 function trendCharts(){
@@ -335,7 +345,7 @@ function devicePanel(){
 const V={
  start(){return`<div class="intro"><h2>Add what you own</h2><p class="soft">Import the file made from your Excel sheet, or add accounts one by one: cash, a bank account, euros, gold.</p><div class="row" style="margin-top:22px">${filePick('Import a file')}${btn('accounts','Add an account by hand')}</div></div>`},
  overview(){
-  const w=worth(),m=today().slice(0,7),sp=monthSum(m,'expense'),inc=monthSum(m,'income');
+  const w=worth(),eg=egyptWorth(),m=today().slice(0,7),sp=monthSum(m,'expense'),inc=monthSum(m,'income');
   const parts=[['gold','Gold'],['fx','Foreign currency'],['cash','Egyptian pounds']].filter(([k])=>w[k]>0),gross=parts.reduce((s,[k])=>s+w[k],0);
   const caps=live(S.cats).filter(c=>c.type==='expense'&&limitFor(c,m)>0),cap=caps.reduce((s,c)=>s+limitFor(c,m),0),used=caps.reduce((s,c)=>s+(sp.by[c._id]||0),0);
   const days=Number(monthEnd(m).slice(8))-Number(today().slice(8))+1;
@@ -343,11 +353,11 @@ const V={
   w.missing.forEach(u=>notes.push([`${UNITS[u]} has no price, so it is left out of these totals.`,'price','Add price',isGold(u)?'G24':u]));
   [...new Set(live(S.accounts).filter(a=>a.unit!=='EGP').map(a=>isGold(a.unit)?'G24':a.unit))].forEach(u=>{const p=priceRec(u,today());if(p&&!liveQuote(u)&&(parseD(today())-parseD(p.date))/864e5>7)notes.push([`${UNITS[u]} price is from ${showD(p.date)}.`,'price','Update',u])});
   caps.filter(c=>(sp.by[c._id]||0)>limitFor(c,m)).forEach(c=>notes.push([`${c.name} is ${egp(sp.by[c._id]-limitFor(c,m))} over its limit.`]));
-  const s=prices.status();if(s.published&&Date.now()-new Date(s.published)>36e5*6)notes.push([`Currency prices were last collected ${tm(s.published)}. The price job on GitHub may have stopped.`]);
+  const s=prices.status();if(s.published&&Date.now()-new Date(s.published)>36e5*6)notes.push([`Egyptian bank and gold shop prices were last collected ${tm(s.published)}. The price job on GitHub may have stopped.`]);
   live(S.moves).filter(x=>!x.done).forEach(x=>{const k=moveState(x);if(k.ready&&(x.want||x.by))notes.push([k.name+': '+k.text,'domove','Do it',x._id])});
   const first=live(S.accounts).map(a=>a.openDate).sort()[0]?.slice(0,7)||m,ms=[];for(let i=11;i>=0;i--){const k=addMonth(m,-i);if(k>=first)ms.push(k)}
   const due=dueList(),cats=Object.entries(sp.by).sort((a,b)=>b[1]-a[1]);
-  return`<p class="soft">Net worth</p><p class="big worth">${egp(w.total)}</p>
+  return`<p class="soft">Net worth</p><p class="big worth">${egp(w.total)}</p>${eg?`<p class="soft egypt">Cautious on purpose. At what Egyptian gold shops and banks pay: <b>${egp(eg.total)}</b>, with prices from ${tm(eg.time)}.</p>`:''}
   <div class="quick">${btn('tx','Expense','expense')}${btn('tx','Income','income')}${btn('buy','Buy')}${btn('sell','Sell')}</div>
   <div class="field">${parts.map(([k,l])=>`<div class="cell ${k}" style="flex:${w[k]/gross} 1 0"><span>${l}</span><div><div class="big">${nf(w[k],0)}</div>${nf(w[k]/gross*100,1)}%</div></div>`).join('')}</div>
   ${notes.map(([t,a,b,id])=>`<div class="note"><span>${esc(t)}</span>${a?btn(a,b,id):''}</div>`).join('')}

@@ -3,6 +3,9 @@ on:
   schedule:
     - cron: "4-59/10 * * * *" # every 10 minutes; GitHub often starts it later
   workflow_dispatch:
+  push:
+    branches: [main]
+    paths: [update_prices.py]
 permissions:
   contents: write
   actions: write

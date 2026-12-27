@@ -44,9 +44,12 @@ try{
   await wait(1200);
   const q=await pc.js(`({g:prices.quote('G24').price,e:prices.quote('EUR').price,all:prices.quote('G24').all.map(x=>x.p),b:prices.buy('G24')})`);
   ok('gold uses the lowest source',q.g===Math.min(...q.all)&&q.all.length===2,JSON.stringify(q));
-  ok('euro is the lowest minus 1',Math.abs(q.e-(Math.min(P.eur[0],P.edEur[0])-1))<1e-9,q.e);
+  const E=await pc.js(`({all:prices.quote('EUR').all,b:prices.buy('EUR')})`);
+  ok('euro is the lowest of the live world rate and the banks, minus 1',E.all.length===2&&E.all[0].s==='World rate, live'&&E.all[1].p===P.bankEur[0]&&Math.abs(q.e-(Math.min(...E.all.map(x=>x.p))-1))<1e-9,JSON.stringify([q.e,E]));
+  ok('buying a euro costs what banks charge or more',E.b>=P.bankSellEur[0],E.b);
   const R=JSON.parse(imp).records,held={EGP:0,EUR:0,G24:0};for(const[k,v]of Object.entries(R))if(k.startsWith('tx'))for(const t of v)held[R.accounts.find(x=>x._id===t.acct).unit]+=t.amount; // the import file must hold opening entries only
   const want=held.G24*q.g+held.EUR*q.e+held.EGP;ok('total matches the imported file',Math.abs(await total(pc)-want)<1.5,[await total(pc),want]);console.log('     total',Math.round(want));
+  const eg=held.G24*P.edBuy[0]+held.EUR*P.bankEur[0]+held.EGP;ok('Egyptian value is right',Math.abs(await pc.js(`document.querySelector('.egypt b').textContent`).then(num)-eg)<1.5,eg);console.log('     at Egyptian prices',Math.round(eg));
   ok('dollar is shown but not counted',await(async()=>{await pc.go('accounts');return pc.see('US dollar (USD)')})());
   // encrypted at GitHub
   const raw=Object.values(gh.blobs).map(b=>b.toString('latin1')).join('');

@@ -24,6 +24,15 @@ class Test(unittest.TestCase):
         self.assertEqual(p.edahab(page), {"edSell": (6434, T), "edBuy": (6411, T), "edUsd": (53.9, T), "edEur": (57.7, T)})
         self.assertNotIn("edBuy", p.edahab(page.replace("6,411", "9,999")))
 
+    def test_banks(self):
+        row = "<tr><td>Bank</td><td> %s <span>0.2%%</span></td><td>%s 0%%</td></tr>"
+        page = '<table class="banklive-table"><tr><th>x</th></tr>' + "".join(row % (57 + i / 10, 58) for i in range(5)) + row % (99, 58) + "</table>" + row % (1, 1)
+        got = p.banks(page, T)
+        self.assertEqual(got, (57.2, 58, T, 5))
+        self.assertEqual(p.build({"bankEur": got}, {}, T)["v"]["bankEur"], [57.2, T, "middle of 5 Egyptian banks"])
+        with self.assertRaises(ValueError):
+            p.banks("<html>changed</html>", T)
+
     def test_trend_fills_missing_days(self):
         t = p.build({"tGold": {"a": 311.034768, "b": 622.069536}, "tEur": {"a": 1.1}, "tUsd": {"a": 50}}, {}, T)["trend"]["rows"]
         self.assertEqual(t, [["a", 500, 55, 50], ["b", 1000, 55, 50]])
