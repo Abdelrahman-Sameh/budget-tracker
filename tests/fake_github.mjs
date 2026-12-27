@@ -1,0 +1,37 @@
+// A pretend GitHub plus the app itself, for testing on this PC. Run: node web/tests/fake_github.mjs [port] [prices.json]
+import http from 'node:http';import fs from 'node:fs';import path from 'node:path';import crypto from 'node:crypto';
+const root=path.join(import.meta.dirname,'..');
+export const TOKEN='test-key';
+export function start(port=0,prices){
+  const s={files:{},blobs:{},priv:true,down:false,token:TOKEN,beforePut:null,puts:[],stale:null};
+  const sha=b=>crypto.createHash('sha1').update('blob '+b.length+'\0').update(b).digest('hex');
+  const listing=()=>Object.entries(s.files).map(([n,h])=>({name:n,sha:h,type:'file'}));
+  const srv=http.createServer(async(q,r)=>{
+    const u=new URL(q.url,'http://x'),me='http://localhost:'+srv.address().port;
+    const send=(c,b,t='application/json')=>{r.writeHead(c,{'Content-Type':t,'Cache-Control':'no-store'});r.end(typeof b==='string'||Buffer.isBuffer(b)?b:JSON.stringify(b))};
+    if(u.pathname.startsWith('/gh/')){
+      if(s.down)return q.socket.destroy();
+      const p=u.pathname.slice(3);let body='';for await(const c of q)body+=c;
+      if(q.headers.authorization!=='Bearer '+s.token)return send(401,{});
+      if(p==='/repos/me/data')return send(200,{private:s.priv,permissions:{push:true}});
+      if(!p.startsWith('/repos/me/data/'))return send(404,{});
+      const rest=p.slice(15);
+      if(rest==='contents/data'&&q.method==='GET'){if(s.stale){const x=s.stale;s.stale=null;return send(200,x)}return Object.keys(s.files).length?send(200,listing()):send(404,{})}
+      if(rest.startsWith('git/blobs/')){const b=s.blobs[rest.slice(10)];return b?send(200,{content:b.toString('base64').replace(/.{60}/g,'$&\n')}):send(404,{})}
+      if(rest.startsWith('contents/data/')&&q.method==='PUT'){
+        const n=rest.slice(14),j=JSON.parse(body);if(s.beforePut){const f=s.beforePut;s.beforePut=null;await f(n)}
+        if(s.files[n]&&!j.sha)return send(422,{});if(j.sha&&s.files[n]!==j.sha)return send(409,{});
+        const b=Buffer.from(j.content,'base64'),h=sha(b);s.puts.push([n,j.message]);s.blobs[h]=b;s.files[n]=h;return send(200,{content:{sha:h}});
+      }
+      return send(404,{});
+    }
+    const f=path.join(root,u.pathname==='/'?'index.html':u.pathname.slice(1));
+    if(u.pathname==='/prices.json')return prices?send(200,fs.readFileSync(prices)):send(404,{});
+    if(!f.startsWith(root)||!fs.existsSync(f)||fs.statSync(f).isDirectory())return send(404,'no','text/plain');
+    const t={'.html':'text/html','.js':'text/javascript','.json':'application/json','.png':'image/png','.woff2':'font/woff2'}[path.extname(f)]||'text/plain';
+    let b=fs.readFileSync(f);if(/\.(html|js)$/.test(f))b=b.toString().replaceAll('https://api.github.com',f.endsWith('.html')?me:me+'/gh');
+    send(200,b,t);
+  });
+  return new Promise(ok=>srv.listen(port,'127.0.0.1',()=>ok(Object.assign(s,{url:'http://localhost:'+srv.address().port+'/',close:()=>srv.close()}))));
+}
+if(process.argv[1]===import.meta.filename){const s=await start(+(process.argv[2]||8790),process.argv[3]);console.log(s.url,'repository me/data, key',TOKEN)}

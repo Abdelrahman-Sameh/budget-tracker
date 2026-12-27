@@ -1,0 +1,136 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<title>Budget Tracker</title>
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self'; manifest-src 'self'; worker-src 'self'; connect-src 'self' https://api.github.com https://raw.githubusercontent.com https://api.gold-api.com https://open.er-api.com; base-uri 'none'; form-action 'none'">
+<meta name="referrer" content="no-referrer"><meta name="robots" content="noindex"><meta name="theme-color" content="#0b1433">
+<meta name="apple-mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-title" content="Budget">
+<link rel="manifest" href="manifest.json"><link rel="icon" href="icon.png"><link rel="apple-touch-icon" href="icon.png">
+<style>@font-face{font-family:"Red Hat Display";font-weight:700 800;font-display:swap;src:url(fonts/display.woff2)}
+@font-face{font-family:"Red Hat Text";font-weight:400 700;font-display:swap;src:url(fonts/text.woff2)}
+:root{color-scheme:dark;--bg:#0b1433;--panel:#15204a;--line:#33407a;--ink:#f4f6ff;--soft:#b9c3ea;--cash:#5366ea;--fx:#4fc1c6;--gold:#f7e463;--bad:#e8452c;--badtext:#ff9a86}
+*{box-sizing:border-box;min-width:0}
+html,body{margin:0;background:var(--bg)}
+body{color:var(--ink);font:16px/1.5 "Red Hat Text",system-ui,sans-serif;overflow-x:clip;padding-bottom:110px}
+h1,h2,.big{font-family:"Red Hat Display",system-ui,sans-serif;line-height:1.08;margin:0}
+h2{font-size:24px;font-weight:700}
+p{margin:0}
+[hidden]{display:none!important}
+.wrap{max-width:1240px;margin:auto;padding:0 max(16px,3vw)}
+header{display:flex;flex-wrap:wrap;gap:8px 20px;align-items:center;padding-block:14px}
+header h1{font-size:20px;font-weight:800}
+#sync{color:var(--soft);font-size:14px;margin-inline-start:auto}
+button,.file{font:500 16px "Red Hat Text",system-ui,sans-serif;min-height:44px;padding:8px 16px;border:1px solid var(--line);border-radius:8px;background:none;color:var(--ink);cursor:pointer;display:inline-flex;align-items:center;justify-content:center}
+button:hover,.file:hover{background:var(--panel)}
+button.go{background:var(--fx);color:#06202a;border-color:var(--fx);font-weight:700}
+button.link{border:0;padding:8px;color:var(--fx);min-height:44px;text-align:start}
+:focus-visible,.file:focus-within{outline:3px solid var(--gold);outline-offset:2px}
+.file input{position:absolute;opacity:0;width:1px;height:1px}
+nav{display:flex;gap:4px}
+nav a{color:var(--soft);text-decoration:none;padding:10px 12px;border-radius:8px;font-weight:500}
+nav a[aria-current]{color:var(--ink);background:var(--panel)}
+#add{position:fixed;right:max(16px,3vw);bottom:22px;box-shadow:0 6px 24px #0008;z-index:4;padding-inline:24px;min-height:52px}
+section.view{padding-block:12px 32px}
+.head{display:flex;flex-wrap:wrap;gap:10px;align-items:center;justify-content:space-between;margin:32px 0 12px}
+.view>.head:first-child{margin-top:8px}
+.row{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.worth{font-size:clamp(38px,8vw,76px);font-weight:800}
+.soft{color:var(--soft)}
+.field{display:flex;gap:4px;min-height:240px;margin-top:18px}
+.cell{padding:16px;display:flex;flex-direction:column;justify-content:space-between;min-width:150px;border-radius:4px}
+.cell .big{font-size:clamp(20px,2.6vw,32px);font-weight:700}
+.gold{background:var(--gold);color:#1d1a00}.fx{background:var(--fx);color:#06202a}.cash{background:var(--cash);color:#fff}
+.three{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:20px;margin-top:20px}
+.three .big{white-space:nowrap;font-size:26px;font-weight:700}
+.cols{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:0 48px}
+.list{list-style:none;margin:0;padding:0}
+.list>li{border-top:1px solid var(--line);padding:12px 0;display:flex;gap:12px;align-items:center;justify-content:space-between}
+.list .main{flex:1;overflow-wrap:anywhere}
+.amt{font-weight:700;text-align:end;white-space:nowrap;font-variant-numeric:tabular-nums}
+.small{font-size:14px;color:var(--soft)}
+.bad{color:var(--badtext)}
+.bar{height:12px;background:#26336a;border-radius:3px;overflow:hidden;margin-top:6px}
+.bar i{display:block;height:100%;background:var(--fx)}
+.bar i.over{background:var(--bad)}
+.chart{display:flex;gap:6px;align-items:flex-end;height:220px}
+.chart>div{flex:1;max-width:90px;height:100%;display:flex;flex-direction:column;justify-content:flex-end;text-align:center;font-size:13px}
+.chart b{font-weight:500}
+.chart i{display:block}
+.note{border:1px solid var(--bad);border-radius:8px;padding:10px 14px;margin-top:10px;display:flex;flex-wrap:wrap;gap:8px;align-items:center;justify-content:space-between}
+input,select,textarea{font:16px "Red Hat Text",system-ui,sans-serif;width:100%;min-height:44px;padding:9px 12px;border:1px solid var(--line);border-radius:8px;background:#0b1433;color:var(--ink)}
+.filters{display:grid;grid-template-columns:2fr 1fr 1fr 1fr 1fr;gap:8px;margin-bottom:12px}
+dialog{border:1px solid var(--line);border-radius:12px;background:var(--panel);color:var(--ink);width:min(520px,calc(100vw - 24px));max-height:92dvh;padding:20px;overflow:auto}
+dialog::backdrop{background:#040817cc}
+dialog label{display:block;margin-top:14px;font-weight:500}
+dialog label input,dialog label select{margin-top:4px;font-weight:400}
+dialog .row{margin-top:18px}
+#err{color:var(--badtext);margin-top:12px}
+#toast{position:fixed;left:16px;bottom:22px;max-width:calc(100vw - 170px);background:var(--ink);color:#0b1433;border-radius:8px;padding:8px 14px;display:flex;gap:10px;align-items:center;z-index:5}
+#toast button{color:#0b1433;border-color:#0b1433;min-height:44px}
+#toast button:hover{background:#d9def5}
+.chip{min-height:44px;font-size:14px;padding:6px 12px}
+.intro{max-width:62ch;padding-block:5vh}
+.intro h2{font-size:clamp(32px,6vw,48px);font-weight:800;margin-bottom:14px}
+.up{color:var(--fx)}
+.quick{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px;margin-top:18px;max-width:640px}
+.quick button{min-height:52px;font-weight:700;background:var(--panel)}
+.pre{margin-top:16px;padding:12px 14px;background:var(--bg);border-radius:8px}
+.cols3{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:24px 32px}
+.line{margin:0}
+.line figcaption{display:flex;flex-wrap:wrap;justify-content:space-between;gap:0 12px}
+.plot{position:relative;height:120px;margin:8px 0;border-bottom:1px solid var(--line);touch-action:pan-y}
+.plot svg{width:100%;height:100%;display:block;overflow:visible}
+.plot polyline{fill:none;stroke-width:2;vector-effect:non-scaling-stroke;stroke-linejoin:round}
+.s-gold{stroke:var(--gold)}.s-fx{stroke:var(--fx)}.s-cash{stroke:#8290f5}
+.hair{position:absolute;inset-block:0;width:1px;background:var(--ink);pointer-events:none}
+.ends{display:flex;justify-content:space-between;gap:8px;font-size:13px;color:var(--soft)}
+#gate{max-width:560px}
+#gate label{display:block;margin-top:16px;font-weight:500}
+#gate label input{margin-top:4px}
+#gate .row{margin-top:20px}
+#gate .tick,.tick{display:flex;gap:10px;align-items:center;min-height:44px}
+#gate .tick input{width:22px;min-height:22px;height:22px;margin:0}
+#sync.bad{color:var(--badtext)}
+@media(max-width:760px){
+ .quick{grid-template-columns:1fr 1fr}
+ .cols3{grid-template-columns:minmax(0,1fr)}
+ body{padding-bottom:150px}
+ nav{position:fixed;inset:auto 0 0;background:var(--panel);z-index:3;justify-content:space-around;padding:6px 4px calc(6px + env(safe-area-inset-bottom,0px));border-top:1px solid var(--line)}
+ nav a{padding:12px 3px;font-size:13px}
+ #add,#toast{bottom:calc(76px + env(safe-area-inset-bottom,0px))}
+ .field{flex-direction:column;min-height:380px}
+ .cell{min-height:92px}
+ .cols{grid-template-columns:minmax(0,1fr)}
+ .three{grid-template-columns:minmax(0,1fr);gap:10px}
+ .three>div{display:flex;justify-content:space-between;align-items:baseline;gap:12px}
+ .three .big{font-size:20px}
+ .filters{grid-template-columns:1fr 1fr}
+ .chart{gap:3px}.chart>div{font-size:13px}
+ .chart.many b{display:none}
+ .list>li.wrapm{flex-wrap:wrap}.wrapm .main{flex:1 1 50%}.wrapm .row{flex:1 0 100%}
+}
+</style></head><body>
+<div class="wrap" id="gate" hidden></div>
+<div class="wrap" id="app" hidden>
+<header><h1>Budget Tracker</h1>
+<nav aria-label="Views"><a href="#overview">Overview</a><a href="#activity">Activity</a><a href="#invest">Invest</a><a href="#plan">Plan</a><a href="#accounts">Accounts</a><a href="#trace">Trace</a></nav>
+<span id="sync" role="status">Connecting…</span></header>
+<main>
+<section class="view" id="v-start" hidden></section>
+<section class="view" id="v-overview" hidden></section>
+<section class="view" id="v-activity" hidden>
+ <div class="head"><h2>Activity</h2><button data-act="csv">Export CSV</button></div>
+ <div class="filters"><input id="f-q" type="search" placeholder="Search payee, note, category" aria-label="Search activity"><select id="f-type" aria-label="Type"><option value="">All types</option><option value="expense">Spending</option><option value="income">Income</option><option value="transfer">Transfers</option><option value="adjust">Corrections</option></select><select id="f-acct" aria-label="Account"></select><select id="f-cat" aria-label="Category"></select><input id="f-month" type="month" aria-label="Month"></div>
+ <div id="activity"></div></section>
+<section class="view" id="v-invest" hidden></section>
+<section class="view" id="v-plan" hidden></section>
+<section class="view" id="v-accounts" hidden></section>
+<section class="view" id="v-trace" hidden>
+ <div class="head"><h2>Every change, newest first</h2></div>
+ <div class="filters"><input id="t-q" type="search" placeholder="Search changes" aria-label="Search changes"><select id="t-kind" aria-label="Record type"><option value="">All records</option><option value="tx">Activity</option><option value="accounts">Accounts</option><option value="prices">Prices</option><option value="rates">Price settings</option><option value="cats">Categories</option><option value="recur">Repeating</option><option value="goals">Goals</option><option value="moves">Planned moves</option></select></div>
+ <div id="trace"></div></section>
+</main></div>
+<button class="go" id="add" data-act="tx" hidden>Add entry</button>
+<div id="toast" role="status" hidden></div>
+<dialog id="dlg" aria-labelledby="dlg-t"><form id="form" novalidate></form></dialog>
+<script src="store.js"></script><script src="prices.js"></script><script src="app.js"></script></body></html>

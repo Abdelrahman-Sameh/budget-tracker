@@ -1,0 +1,33 @@
+name: Prices
+on:
+  schedule:
+    - cron: "4-59/10 * * * *" # every 10 minutes; GitHub often starts it later
+  workflow_dispatch:
+permissions:
+  contents: write
+  actions: write
+concurrency: prices
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Collect prices
+        run: |
+          git clone -q --depth 1 "https://x-access-token:$GH_TOKEN@github.com/$GITHUB_REPOSITORY" app
+          cd app
+          git fetch -q --depth 1 origin prices && git show FETCH_HEAD:prices.json > ../old.json || echo "First run"
+          python3 update_prices.py ../old.json ../prices.json
+      - name: Publish on the prices branch
+        run: |
+          cd app
+          git checkout -q --orphan new-prices
+          git rm -rqf .
+          cp ../prices.json .
+          git add prices.json
+          git -c user.name=prices -c user.email=prices@users.noreply.github.com commit -qm "Prices"
+          git push -qf origin HEAD:prices
+      - name: Keep the schedule on # GitHub pauses schedules after 60 quiet days
+        run: gh api -X PUT "repos/$GITHUB_REPOSITORY/actions/workflows/prices.yml/enable"
