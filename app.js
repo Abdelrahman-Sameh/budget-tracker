@@ -12,8 +12,10 @@ const showD=s=>/^\d{4}-\d\d-\d\d$/.test(s||'')?parseD(s).toLocaleDateString('en-
 const showM=m=>parseD(m).toLocaleDateString('en-GB',{month:'short'});
 const round=(n,p=6)=>{const f=10**p;return Math.round((n+Number.EPSILON)*f)/f};
 const nf=(n,d=2)=>Number(n||0).toLocaleString('en-US',{maximumFractionDigits:d});
-const egp=n=>nf(Math.round(n),0)+' EGP';
-const compact=n=>Number(n).toLocaleString('en-US',{notation:'compact',maximumSignificantDigits:3});
+// Your own money is written only by egp, qty, compact, whole, about and signed, so hiding amounts works in one place. Market prices use nf and stay visible.
+let hid=false;const DOTS='••••',plain=f=>{const h=hid;hid=false;try{return f()}finally{hid=h}};
+const egp=n=>(hid?DOTS:nf(Math.round(n),0))+' EGP';
+const compact=n=>hid?DOTS:Number(n).toLocaleString('en-US',{notation:'compact',maximumSignificantDigits:3});
 // Accepts 1,500 and 1500.50 and 12,5 and Arabic digits. NaN if unclear.
 function num(s){
   s=String(s??'').trim().replace(/[٠-٩]/g,c=>c.charCodeAt(0)-1632).replace(/٫/g,'.').replace(/[٬\s]/g,'');
@@ -27,7 +29,7 @@ const PRICED=['EUR','USD','GBP','SAR','AED','G24'];
 const isGold=u=>u[0]==='G'&&u!=='GBP';
 const group=u=>u==='EGP'?'cash':isGold(u)?'gold':'fx';
 const uname=u=>isGold(u)?'g '+u.slice(1)+'K':u;
-const qty=(n,u)=>nf(n,isGold(u)?3:2)+' '+uname(u);
+const qty=(n,u)=>(hid?DOTS:nf(n,isGold(u)?3:2))+' '+uname(u);
 
 /* ---------- state ---------- */
 const LISTS=['accounts','prices','cats','recur','goals','rates','moves','plan'];
@@ -182,7 +184,15 @@ function heading(c,list){
 function planned(dates){const f=flows(dates),q=project(f,[],0);return f.slice(1).map((x,i)=>({date:x.date,bills:sumEgp(x.out),inn:sumEgp(x.inn),cash:q[i+1].cash,total:q[i+1].total}))}
 // Repeating entries whose day has come but which are not recorded yet, in EGP.
 const waiting=type=>recur(type).reduce((n,x)=>n+recEgp(x)*dues(x,today()).length,0);
-const about=n=>nf(Math.round(n/100)*100,0);
+const about=n=>hid?DOTS:nf(Math.round(n/100)*100,0);
+// Spending added up day by day, this month and last month. Last month is left out unless it was recorded from its first week.
+function pace(list){
+  const t=today(),m=t.slice(0,7),b=addMonth(m,-1),d=Number(t.slice(8)),len=k=>Number(monthEnd(k).slice(8)),by={};
+  for(const x of list)by[x.date]=(by[x.date]||0)+x.v;
+  const run=(k,n)=>{const a=[0];for(let i=1;i<=n;i++)a.push(a[i-1]+(by[k+'-'+pad(i)]||0));return a};
+  const now=run(m,d),old=run(b,len(b)),first=Object.keys(by).sort()[0],ok=first<=b+'-07'&&old.at(-1)>0;
+  return{m,b,d,n:Math.max(len(m),len(b)),now,old:ok?old:null,diff:ok?now[d]-old[Math.min(d,len(b))]:0};
+}
 
 /* ---------- storage: each record carries its own change log, written in the same save ---------- */
 const same=(a,b)=>JSON.stringify(a??null)===JSON.stringify(b??null);
@@ -227,23 +237,25 @@ async function run(f){if(busy)return;busy=true;try{await f()}catch(e){if($('dlg'
 const opts=(a,blank)=>(blank!==undefined?[['',blank]]:[]).concat(a);
 const acctOpts=()=>live(S.accounts).map(a=>[a._id,a.name+' ('+uname(a.unit)+')']);
 const catOpts=t=>live(S.cats).filter(c=>c.type===t).map(c=>[c._id,c.name]);
+// Categories for the tiles, the ones used most in the last 90 days first.
+const tileOpts=t=>{const n={},from=plusDays(today(),-90);for(const x of txs())if(x.cat&&x.date>=from)n[x.cat]=(n[x.cat]||0)+1;return catOpts(t).sort((a,b)=>(n[b[0]]||0)-(n[a[0]]||0)||a[1].localeCompare(b[1]))};
 const unitOf=id=>byId('accounts',id)?.unit;
 const need=(ok,msg)=>{if(!ok)throw Error(msg)};
 const pos=(s,l)=>{const n=num(s);need(n>0,l+' must be a number above zero.');return n};
 const costOf=s=>s?.trim()?pos(s,'What you paid'):null;
 const dateOk=s=>need(/^\d{4}-\d\d-\d\d$/.test(s),'Choose a date.');
 const F={
- tx:{title:v=>v._edit?'Edit entry':'Add entry',del:1,
+ tx:{title:v=>v._edit?'Edit entry':'Add entry',del:1,quick:1,
   init:r=>r?{...r,catE:r.type==='expense'?r.cat:'',catI:r.type==='income'?r.cat:'',date:r.date}:{type:'expense',date:today(),acct:byId('accounts',recall('acct'))?._id||live(S.accounts).find(a=>a.unit==='EGP')?._id||live(S.accounts)[0]?._id},
   fields:()=>[
-   {n:'type',l:'Type',o:[['expense','Spending'],['income','Income'],['transfer','Transfer or exchange'],['adjust','Correction (+ or −)']]},
-   {n:'amount',l:'Amount',num:1,neg:v=>v.type==='adjust',hint:v=>unitOf(v.acct)?uname(unitOf(v.acct)):''},
-   {n:'acct',l:v=>v.type==='transfer'?'From account':'Account',o:acctOpts()},
-   {n:'to',l:'To account',o:opts(acctOpts(),'Choose'),when:v=>v.type==='transfer'},
+   {n:'type',l:'Type',pick:'tabs',o:[['expense','Spending'],['income','Income'],['transfer','Transfer'],['adjust','Correction']]},
+   {n:'amount',l:'Amount',num:1,big:1,neg:v=>v.type==='adjust',hint:v=>(unitOf(v.acct)?uname(unitOf(v.acct)):'')+(v.type==='adjust'?', + or −':'')},
+   {n:'catE',l:'Category',pick:'tiles',o:opts(tileOpts('expense'),'Uncategorised'),when:v=>v.type==='expense',hint:()=>catOpts('expense').length?'':'add some in Plan, Limits'},
+   {n:'catI',l:'Category',pick:'tiles',o:opts(tileOpts('income'),'Uncategorised'),when:v=>v.type==='income',hint:()=>catOpts('income').length?'':'add some in Plan, Limits'},
+   {n:'acct',l:v=>v.type==='transfer'?'From account':'Account',half:1,o:acctOpts()},
+   {n:'to',l:'To account',half:1,o:opts(acctOpts(),'Choose'),when:v=>v.type==='transfer'},
    {n:'toAmount',l:'Amount received',num:1,hint:v=>unitOf(v.to)?uname(unitOf(v.to)):'',when:v=>v.type==='transfer'&&v.to&&unitOf(v.to)!==unitOf(v.acct)},
-   {n:'catE',l:'Category',o:opts(catOpts('expense'),'Uncategorised'),when:v=>v.type==='expense'},
-   {n:'catI',l:'Category',o:opts(catOpts('income'),'Uncategorised'),when:v=>v.type==='income'},
-   {n:'cost',l:'What you paid for each, in EGP (optional)',num:1,when:v=>v.type==='adjust'&&unitOf(v.acct)&&unitOf(v.acct)!=='EGP'},{n:'date',l:'Date',t:'date'},{n:'payee',l:'Paid to or received from'},{n:'note',l:'Note'}],
+   {n:'cost',l:'What you paid for each, in EGP (optional)',num:1,when:v=>v.type==='adjust'&&unitOf(v.acct)&&unitOf(v.acct)!=='EGP'},{n:'date',l:'Date',half:1,t:'date'},{n:'payee',l:v=>v.type==='income'?'Received from':v.type==='expense'?'Paid to':'Name',half:1,list:1},{n:'note',l:'Note',half:v=>v.type!=='transfer'}],
   save:async(v,id)=>{
    const amount=v.type==='adjust'?num(v.amount):pos(v.amount,'Amount');need(amount,'Enter an amount other than zero.');dateOk(v.date);need(byId('accounts',v.acct),'Choose an account.');
    const p={type:v.type,amount,acct:v.acct,date:v.date,cat:(v.type==='expense'?v.catE:v.type==='income'?v.catI:'')||null,payee:v.payee.trim(),note:v.note.trim(),to:null,toAmount:null,cost:v.type==='adjust'?costOf(v.cost):null};
@@ -321,19 +333,31 @@ const F={
 let form=null; // {kind,id,edit,init,rec}
 const recall=k=>{try{return localStorage.getItem('bt-'+k)}catch{return null}};
 const remember=(k,v)=>{try{localStorage.setItem('bt-'+k,v)}catch{}};
+hid=recall('hide')==='1';
 const label=(f,v)=>typeof f.l==='function'?f.l(v):f.l;
 function openForm(kind,rec){
   const d=F[kind],edit=!!rec&&!['count','trade'].includes(kind)&&!(kind==='prices'&&!rec.price);
   const init=JSON.parse(JSON.stringify(d.init(rec)||{}));if(edit)init._edit=true;
   form={kind,id:edit?rec._id:uid(),edit,init,rec:edit?structuredClone(rec):null};
-  $('form').innerHTML=`<h2 id="dlg-t">${esc(d.title(init))}</h2>`+d.fields(init).map(f=>{const x=init[f.n]??'',a=`id="i-${f.n}" name="${f.n}" ${f.off?'disabled':''}`;
-    return`<label data-f="${f.n}"><span class="lab"></span>${f.o?`<select ${a}>${f.o.map(([k,l])=>`<option value="${esc(k)}" ${k===x?'selected':''}>${esc(l)}</option>`).join('')}</select>`:`<input ${a} type="${f.t||'text'}" ${f.num?'inputmode="decimal" autocomplete="off"':''} value="${esc(x)}">`}</label>${d.preview&&f.n==='toAmount'?'<p id="pre" class="pre" role="status"></p>':''}`}).join('')
-    +`<p id="err" role="alert"></p><div class="row"><button class="go" type="submit">Save</button><button type="button" data-act="close">Cancel</button>${edit&&d.del?'<button type="button" class="link bad" data-act="del">Delete</button>':''}</div>`;
+  const field=f=>{const x=init[f.n]??'',a=`id="i-${f.n}" name="${f.n}" ${f.off?'disabled':''}`;
+    const e=f.o?`<select ${a} ${f.pick?'hidden':''}>${f.o.map(([k,l])=>`<option value="${esc(k)}" ${k===x?'selected':''}>${esc(l)}</option>`).join('')}</select>`:`<input ${a} type="${f.t||'text'}" ${f.big?'class="hero" autofocus placeholder="0" enterkeyhint="done"':''} ${f.list?'list="payees" autocomplete="off"':''} ${f.num?'inputmode="decimal" autocomplete="off"':''} value="${esc(x)}">`;
+    // A choice shown as buttons: they set the hidden list, so saving works the same way.
+    if(f.pick)return`<div class="pick-field" data-f="${f.n}" role="group" aria-labelledby="l-${f.n}"><span class="lab ${f.pick==='tabs'?'quiet':''}" id="l-${f.n}"></span>${e}<div class="${f.pick}">${f.o.filter(([k])=>k).map(([k,l])=>`<button type="button" data-act="pick" data-f="${f.n}" data-id="${esc(k)}">${f.pick==='tiles'?icon(l,f.n==='catI')+`<span>${esc(l)}</span>`:esc(l)}</button>`).join('')}</div></div>`;
+    return`<label data-f="${f.n}" class="${f.half?'half':''}"><span class="lab"></span>${e}</label>`};
+  $('form').className=d.quick?'quick-form':'';
+  $('form').innerHTML=`<h2 id="dlg-t">${esc(d.title(init))}</h2>`+d.fields(init).map(f=>field(f)+(d.preview&&f.n==='toAmount'?'<p id="pre" class="pre" role="status"></p>':'')).join('')
+    +(d.quick?`<datalist id="payees">${[...new Set(newest(txs()).map(t=>t.payee).filter(Boolean))].slice(0,60).map(p=>`<option value="${esc(p)}">`).join('')}</datalist>`:'')
+    +`<p id="err" role="alert"></p><div class="row acts"><button class="go" type="submit">Save</button><button type="button" data-act="close">Cancel</button></div>${edit&&d.del?'<button type="button" class="link bad del" data-act="del">Delete</button>':''}`;
   sync();if(!$('dlg').open)$('dlg').showModal();
 }
 const vals=()=>{const v={};for(const e of $('form').elements)if(e.name)v[e.name]=e.value;return v};
-function sync(){const d=F[form.kind],v={...form.init,...vals()};for(const f of d.fields(v)){const l=$('form').querySelector(`[data-f=${f.n}]`);l.hidden=!!f.when&&!f.when(v);const h=f.hint?.(v);l.querySelector('.lab').textContent=label(f,v)+(h?' ('+h+')':'');if(f.neg)$('i-'+f.n).inputMode=f.neg(v)?'text':'decimal'}if(d.preview)$('pre').innerHTML=d.preview(v)}
-$('form').addEventListener('input',()=>{if(form)sync()});
+function sync(){plain(syncForm);$('form').querySelectorAll('[data-act=pick]').forEach(b=>b.setAttribute('aria-pressed',$('i-'+b.dataset.f).value===b.dataset.id))}
+function syncForm(){const d=F[form.kind],v={...form.init,...vals()};for(const f of d.fields(v)){const l=$('form').querySelector(`[data-f=${f.n}]`);l.hidden=!!f.when&&!f.when(v);if(f.half)l.classList.toggle('half',f.half===1||f.half(v));const h=f.hint?.(v);l.querySelector('.lab').textContent=label(f,v)+(h?' ('+h+')':'');if(f.neg)$('i-'+f.n).inputMode=f.neg(v)?'text':'decimal'}if(d.preview)$('pre').innerHTML=d.preview(v)}
+$('form').addEventListener('input',e=>{if(!form)return;
+  // A name used before brings back its category, unless you chose one yourself.
+  if(form.kind==='tx'&&e.target.name==='payee'){const ty=$('i-type').value,c=$(ty==='income'?'i-catI':'i-catE'),p=e.target.value.trim().toLowerCase();
+    if(ty!=='transfer'&&ty!=='adjust'&&(!c.value||form.guessed)){const t=p&&newest(txs()).find(t=>t.type===ty&&t.cat&&t.payee?.toLowerCase()===p),id=t&&byId('cats',t.cat)&&!byId('cats',t.cat).deleted?t.cat:'';if(id||form.guessed){c.value=id;form.guessed=!!id}}}
+  sync()});
 $('form').addEventListener('submit',e=>{e.preventDefault();if(!form)return;
   run(async()=>{$('err').textContent='';const f=form,r=(await F[f.kind].save(vals(),f.id,f.init)).filter(Boolean);close();if(r.length)toast(f.edit?'Saved':'Added',r)})});
 function close(){form=null;$('dlg').close()}
@@ -386,12 +410,41 @@ const filePick=t=>`<label class="file">${t}<input type="file" class="pick" accep
 function chart(cols){ // cols: [label, [[class,value]...], total]
   const max=Math.max(1,...cols.map(c=>c[2]));
   return`<div class="chart ${cols.length>6?'many dense':''}">${cols.map(([l,p,t])=>`<div title="${l}: ${egp(t)}"><b>${compact(t)}</b>${p.map(([k,v])=>`<i class="${k}" style="height:${Math.max(0,v)/max*78}%"></i>`).join('')}<span class="soft">${l}</span></div>`).join('')}</div>`}
+// A small picture for a category, found from its name in English or Arabic. Other names get their first letter.
+const ICONS=[
+ [/\bgas\b|fuel|petrol|benzin|بنزين|وقود/i,'M4 21V5a2 2 0 0 1 2-2h6a2 2 0 0 1 2 2v16M3 21h12M7 7h4v4H7zM14 12h2a2 2 0 0 1 2 2v3a1.5 1.5 0 0 0 3 0V9l-3-3'],
+ [/food|grocer|market|restaurant|lunch|dinner|breakfast|coffee|cafe|أكل|اكل|طعام|بقال|مطعم|قهوة/i,'M5 3v6a3 3 0 0 0 6 0V3M8 3v18M18 21V3c-2.5 1-4 4-4 8v2h4'],
+ [/transport|\bbus|metro|train|taxi|uber|مواصلات/i,'M5 17V6a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2v11zM5 11h14M7.5 17v3M16.5 17v3M8.5 14h.01M15.5 14h.01'],
+ [/\bcar\b|garage|عربية|سيارة/i,'M4 17v-5l2-5.5h12l2 5.5v5zM4 12h16M6.5 17v2.5M17.5 17v2.5M7.5 14.5h.01M16.5 14.5h.01'],
+ [/travel|trip|flight|hotel|holiday|سفر/i,'M4 8h16v12H4zM9 8V5a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v3M8.5 8v12M15.5 8v12'],
+ [/phone|mobile|internet|موبايل|نترنت|تليفون/i,'M8 2.5h8A1.5 1.5 0 0 1 17.5 4v16a1.5 1.5 0 0 1-1.5 1.5H8A1.5 1.5 0 0 1 6.5 20V4A1.5 1.5 0 0 1 8 2.5zM11 18.5h2'],
+ [/electric|water|utilit|bill|كهرباء|مياه|فواتير/i,'M13 3 5 14h6l-1 7 8-11h-6z'],
+ [/rent|home|house|furniture|يجار|بيت|شقة/i,'M3 11 12 4l9 7v9h-6v-6H9v6H3z'],
+ [/health|doctor|medic|pharm|صحة|دكتور|دواء|صيدلية/i,'M9.5 4h5v5.5H20v5h-5.5V20h-5v-5.5H4v-5h5.5z'],
+ [/family|kids|child|عائلة|ولاد/i,'M9 11a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM3.5 20c0-3.3 2.5-5.5 5.5-5.5s5.5 2.2 5.5 5.5M15.5 11a2.7 2.7 0 1 0-1-5.2M17 14.7c2.2.5 3.5 2.4 3.5 5.3'],
+ [/leisure|\bfun\b|entertain|cinema|game|hobb|ترفيه|خروج/i,'M4 5h16v14H4zM8 5v14M16 5v14M4 9.7h4M4 14.3h4M16 9.7h4M16 14.3h4'],
+ [/shop|cloth|ملابس|تسوق/i,'M5 8h14l1 13H4zM9 8V7a3 3 0 0 1 6 0v1'],
+ [/educat|school|course|book|universit|study|تعليم|مدرسة|كورس|دروس/i,'M4 5.5A2.5 2.5 0 0 1 6.5 3H20v18H6.5A2.5 2.5 0 0 1 4 18.5zM4 18.5A2.5 2.5 0 0 1 6.5 16H20'],
+ [/^other\b|أخرى|اخرى/i,'M4 4h8l8.5 8.5-8 8L4 12zM8 8h.01'],
+ [/gift|charit|donat|zakat|هدية|هدايا|صدقة|زكاة/i,'M4 11h16v10H4zM3 7h18v4H3zM12 7v14M12 7C10 3 6 4 7 7M12 7c2-4 6-3 5 0'],
+];
+const SVG=d=>`<svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="${d}"/></svg>`;
+const PIC={money:'M3 6.5h18v11H3zM12 14.5a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5zM6.5 12h.01M17.5 12h.01',swap:'M4 8h15l-3.5-3.5M20 16H5l3.5 3.5',fix:'M4 20h4L19 9l-4-4L4 16z',none:'M4 4h8l8.5 8.5-8 8L4 12zM8 8h.01',out:'M7 17 17 7M8.5 7H17v8.5',in:'M17 7 7 17M15.5 17H7V8.5'};
+const icon=(name,income)=>{const x=ICONS.find(([r])=>r.test(name));return`<span class="ic">${x?SVG(x[1]):income?SVG(PIC.money):name?esc([...name.trim()][0].toUpperCase()):SVG(PIC.none)}</span>`};
+const txIcon=t=>t.type==='transfer'?`<span class="ic">${SVG(PIC.swap)}</span>`:t.type==='adjust'?`<span class="ic">${SVG(PIC.fix)}</span>`:icon(t.cat?cname(t.cat):'',t.type==='income');
+// The whole row opens the entry.
 function txRow(t){
-  const u=unitOf(t.acct)||'EGP',sign=t.type==='expense'?-1:1;
+  const u=unitOf(t.acct)||'EGP',v=unitOf(t.to)||'EGP',n=t.type==='expense'?-t.amount:t.amount,sg=n=>n<0?'−':'+';
   const name=t.payee||(t.type==='transfer'?'Transfer':t.type==='adjust'?'Correction':cname(t.cat));
-  let sub=showD(t.date)+' · '+aname(t.acct)+(t.type==='transfer'?' to '+aname(t.to):t.type==='adjust'?'':' · '+cname(t.cat))+(t.note?' · '+t.note:'');
-  let amt=t.type==='transfer'?qty(t.amount,u)+(unitOf(t.to)!==u?' → '+qty(t.toAmount,unitOf(t.to)||'EGP'):''):(sign*t.amount>0?'+':'')+qty(sign*t.amount,u);
-  return`<li><div class="main">${esc(name)}<div class="small">${esc(sub)}</div></div><div class="amt">${esc(amt)}</div>${btn('edit-tx','Edit',t._id,'link')}</li>`}
+  const sub=[t.type==='transfer'?aname(t.acct)+' to '+aname(t.to):t.type==='adjust'?'Correction, '+aname(t.acct):(t.payee?cname(t.cat)+', ':'')+aname(t.acct),t.note].filter(Boolean).join('. ');
+  const amt=t.type!=='transfer'?esc(sg(n)+qty(Math.abs(n),u)):u===v?esc(qty(t.amount,u)):`${esc('−'+qty(t.amount,u))}<div class="small">${esc('+'+qty(t.toAmount,v))}</div>`;
+  return`<li><button class="entry" data-act="edit-tx" data-id="${esc(t._id)}">${txIcon(t)}<span class="main">${esc(name)}<span class="small">${esc(sub)}</span></span><span class="amt">${amt}</span></button></li>`}
+const dayName=d=>d===today()?'Today':d===plusDays(today(),-1)?'Yesterday':parseD(d).toLocaleDateString('en-GB',{weekday:'short',day:'numeric',month:'short',...(d.slice(0,4)===today().slice(0,4)?{}:{year:'numeric'})});
+// Entries under one heading a day, with what that day cost. Totals come from the whole list, even when only part of it is shown.
+function days(a,all=a){
+  const cost={};for(const t of all)if(t.type==='expense')cost[t.date]=(cost[t.date]||0)+inEgp(t);
+  let d='',h='';for(const t of a){if(t.date!==d){h+=(d?'</ul>':'')+`<h3 class="day"><span>${dayName(t.date)}</span>${cost[t.date]?`<span>${egp(cost[t.date])} spent</span>`:''}</h3><ul class="list entries">`;d=t.date}h+=txRow(t)}
+  return h+(d?'</ul>':'')}
 const newest=a=>[...a].sort((x,y)=>(y.date+(y.log?.[0]?.t||'')).localeCompare(x.date+(x.log?.[0]?.t||'')));
 function dueList(){const h=ymd(new Date(Date.now()+7*864e5));return live(S.recur).filter(r=>r.next<=(/day$/.test(r.every)?today():h)).sort((a,b)=>a.next.localeCompare(b.next))}
 const dueRow=r=>{const n=dues(r,today()).length,late=r.next<today(),day=/day$/.test(r.every);
@@ -420,6 +473,15 @@ function pathChart(a,b){
   return`<figure class="line wide" data-f="sim" tabindex="0" role="img" aria-label="Your total from ${showD(a[0].date)} to ${rest}"><figcaption><span>Your total</span><b class="now">${rest}</b></figcaption><div class="plot">${marks.map(v=>`<span class="tick" style="top:${y(v).toFixed(2)}%"><span>${Number(v).toLocaleString('en-US',{notation:'compact',maximumFractionDigits:3})}</span></span>`).join('')}<svg viewBox="0 0 100 100" preserveAspectRatio="none"><polyline class="${b?'s-old':'s-new'}" points="${pts(a)}"/>${b?`<polyline class="s-new" points="${pts(b)}"/>`:''}</svg><i class="hair" hidden></i></div><div class="ends"><span>Today</span><span>${showD(a[Math.floor(n/2)].date)}</span><span>${showD(a[n].date)}</span></div></figure>
   ${b?`<p class="keys"><span><svg viewBox="0 0 26 8"><line class="s-new" x1="0" x2="26" y1="4" y2="4"/></svg>With your changes</span><span><svg viewBox="0 0 26 8"><line class="s-old" x1="0" x2="26" y1="4" y2="4"/></svg>If nothing changes</span></p>`:''}`;
 }
+// This month's spending as it grows, against last month on the same scale.
+function paceChart(list,total){
+  const p=pace(list),max=Math.max(1,...p.now,...(p.old||[])),pts=a=>a.map((v,i)=>(i/p.n*100).toFixed(2)+','+(98-v/max*94).toFixed(2)).join(' '),mon=k=>showM(k),rest='';
+  figs.pace={n:p.n,say:k=>!k?'':[k<=p.d?k+' '+mon(p.m)+': '+egp(p.now[k]):'',p.old&&p.old[k]!==undefined?k+' '+mon(p.b)+': '+egp(p.old[k]):''].filter(Boolean).join(', '),rest};
+  const d=Math.round(p.diff),word=!p.old?'':!d?'The same as at this point last month.':`<b class="${d>0?'bad':'up'}">${egp(Math.abs(d))} ${d>0?'more':'less'}</b> than at this point last month.`;
+  if(!total&&!p.old)return`<p class="big spent">${egp(0)}</p>`;
+  return`<p class="big spent">${egp(total)}</p>${word?`<p>${word}</p>`:''}<figure class="line pace" data-f="pace" tabindex="0" role="img" aria-label="Spending this month, day by day: ${egp(p.now.at(-1))} so far${p.old?', and '+egp(p.old[Math.min(p.d,p.old.length-1)])+' by the same day last month':''}"><figcaption class="small"><span class="now"></span>&nbsp;</figcaption><div class="plot"><svg viewBox="0 0 100 100" preserveAspectRatio="none">${p.old?`<polyline class="s-old" points="${pts(p.old)}"/>`:''}<polyline class="s-new" points="${pts(p.now)}"/></svg><i class="dot" style="left:${p.d/p.n*100}%;top:${98-p.now.at(-1)/max*94}%"></i><i class="hair" hidden></i></div><div class="ends"><span>1</span><span>${Math.round(p.n/2)}</span><span>${p.n}</span></div></figure>
+  ${p.old?`<p class="keys"><span><svg viewBox="0 0 26 8"><line class="s-new" x1="0" x2="26" y1="4" y2="4"/></svg>${mon(p.m)}</span><span><svg viewBox="0 0 26 8"><line class="s-old" x1="0" x2="26" y1="4" y2="4"/></svg>${mon(p.b)}</span></p>`:''}`;
+}
 function hover(fig,f){
   const c=figs[fig.dataset.f];if(!c)return;const k=Math.max(0,Math.min(c.n,Math.round(f*c.n)));fig.dataset.k=k;
   const h=fig.querySelector('.hair');h.hidden=false;h.style.left=k/c.n*100+'%';fig.querySelector('.now').textContent=c.say(k);
@@ -442,7 +504,7 @@ const V={
   const w=worth(),eg=egyptWorth(),m=today().slice(0,7),sp=monthSum(m,'expense'),inc=monthSum(m,'income');
   const ol=outlook(),cl=costs(),parts=MONEY.filter(([k])=>w[k]>0),gross=parts.reduce((s,[k])=>s+w[k],0);
   const caps=live(S.cats).filter(c=>c.type==='expense'&&limitFor(c,m)>0),cap=caps.reduce((s,c)=>s+limitFor(c,m),0),used=caps.reduce((s,c)=>s+(sp.by[c._id]||0),0);
-  const days=Number(monthEnd(m).slice(8))-Number(today().slice(8))+1;
+  const daysLeft=Number(monthEnd(m).slice(8))-Number(today().slice(8))+1;
   const notes=[];
   w.missing.forEach(u=>notes.push([`${UNITS[u]} has no price, so it is left out of these totals.`,'price','Add price',isGold(u)?'G24':u]));
   [...new Set(live(S.accounts).filter(a=>a.unit!=='EGP').map(a=>isGold(a.unit)?'G24':a.unit))].forEach(u=>{const p=priceRec(u,today());if(p&&!liveQuote(u)&&(parseD(today())-parseD(p.date))/864e5>7)notes.push([`${UNITS[u]} price is from ${showD(p.date)}.`,'price','Update',u])});
@@ -451,17 +513,20 @@ const V={
   live(S.moves).filter(x=>!x.done).forEach(x=>{const k=moveState(x);if(k.ready&&(x.want||x.by))notes.push([k.name+': '+k.text,'domove','Do it',x._id])});
   const first=live(S.accounts).map(a=>a.openDate).sort()[0]?.slice(0,7)||m,ms=[];for(let i=11;i>=0;i--){const k=addMonth(m,-i);if(k>=first)ms.push(k)}
   const due=dueList(),cats=Object.entries(sp.by).sort((a,b)=>b[1]-a[1]);
-  return`<p class="soft">Net worth</p><p class="big worth">${egp(w.total)}</p>${eg?`<p class="soft egypt">Cautious on purpose. At what Egyptian gold shops and banks pay: <b>${egp(eg.total)}</b>, with prices from ${tm(eg.time)}.</p>`:''}
-  <div class="quick">${btn('tx','Expense','expense')}${btn('tx','Income','income')}${btn('buy','Buy')}${btn('sell','Sell')}</div>
-  <div class="field">${parts.map(([k,l])=>`<div class="cell ${k}" style="flex:${w[k]/gross} 1 0"><span>${l}</span><div><div class="big">${nf(w[k],0)}</div>${nf(w[k]/gross*100,1)}%</div></div>`).join('')}</div>
+  const base=monthEnd(addMonth(m,-1)),was=live(S.accounts).every(a=>a.openDate<=base)?worth(base):null,move=was&&!was.missing.length&&!w.missing.length?w.total-was.total:null;
+  const card=(n,h)=>`<div class="card" style="order:${n}">${h}</div>`,latest=newest(txs()).filter(t=>t.date<=today()).slice(0,6);
+  return`<p class="soft">Net worth, at cautious prices</p><p class="big worth">${egp(w.total)}</p>${move!==null&&Math.abs(move)>=1?`<p><b class="${move<0?'bad':'up'}">${signed(move)}</b> since ${showD(base).slice(0,-5)}</p>`:''}${eg?`<p class="soft egypt">At what Egyptian gold shops and banks pay: <b>${egp(eg.total)}</b> (${tm(eg.time)})</p>`:''}
+  <div class="quick">${[['tx','Expense','expense','out'],['tx','Income','income','in']].map(([a,l,i,p])=>btn(a,SVG(PIC[p])+l,i)).join('')}${btn('buy',SVG('M12 5v14M5 12h14')+'Buy')}${btn('sell',SVG('M5 12h14')+'Sell')}</div>
+  <div class="field">${parts.map(([k,l])=>`<div class="cell ${k}" style="flex:${w[k]/gross} 1 0"><span>${l}</span><div><div class="big">${whole(w[k])}</div><span>${nf(w[k]/gross*100,1)}%</span></div></div>`).join('')}</div>
   ${notes.map(([t,a,b,id])=>`<div class="note"><span>${esc(t)}</span>${a?btn(a,b,id):''}</div>`).join('')}
-  <div class="three"><div><p class="soft">Without gold</p><p class="big">${egp(w.fx+w.cash)}</p></div><div><p class="soft">Kept this month</p><p class="big">${signed(inc.total-sp.total)}</p></div><div><p class="soft">Left within limits, per day</p><p class="big">${cap?egp(Math.max(0,cap-used)/days):'No limits set'}</p></div>${ol.any?`<div><p class="soft">Pounds expected on ${showD(monthEnd(m)).slice(0,-5)}</p><p class="big ${ol.cols[0].cash<0?'bad':''}">${about(ol.cols[0].cash)} EGP</p></div>`:''}</div>
-  <div class="cols"><div><div class="head"><h2>Due in the next 7 days</h2></div>${due.length?`<ul class="list">${due.map(dueRow).join('')}</ul>`:'<p>Nothing due.</p>'}
-  <div class="head"><h2>Spent this month: ${egp(sp.total)}</h2></div><p class="soft">Income ${egp(inc.total)}, so ${inc.total>=sp.total?egp(inc.total-sp.total)+' kept':egp(sp.total-inc.total)+' more out than in'}.</p>
-  ${cats.length?`<ul class="list even" style="margin-top:12px">${cats.map(([id,v])=>`<li><div class="main">${esc(cname(id))}<div class="bar"><i style="width:${v/cats[0][1]*100}%"></i></div></div><div class="amt">${egp(v)}</div></li>`).join('')}</ul>`:'<p style="margin-top:12px">No spending recorded yet this month.</p>'}</div>
-  <div>${live(S.recur).length?aheadShort():''}<div class="head"><h2>Latest entries</h2></div><ul class="list">${newest(txs()).slice(0,5).map(txRow).join('')||'<li>No entries yet.</li>'}</ul></div>
-  <div><div class="head"><h2>Net worth by month</h2></div>${chart(ms.map(k=>{const e=k===m?today():monthEnd(k),x=worth(e);return[showM(k),[['gold',x.gold],['fx',x.fx],['cash',x.cash]],x.total]}))}${keys(MONEY)}</div>
-  <div><div class="head"><h2>Spending by month</h2></div>${chart([5,4,3,2,1,0].map(i=>{const k=addMonth(m,-i),x=between(cl,k+'-01',monthEnd(k));return[showM(k),[['bill',x.bill],['ever',x.ever]],x.total]}))}${keys(SPEND)}</div></div>`},
+  <div class="three"><div><p class="soft">Without gold</p><p class="big">${egp(w.fx+w.cash)}</p></div><div><p class="soft">Kept this month</p><p class="big">${signed(inc.total-sp.total)}</p></div><div><p class="soft">Left within limits, per day</p><p class="big">${cap?egp(Math.max(0,cap-used)/daysLeft):'No limits set'}</p></div>${ol.any?`<div><p class="soft">Pounds expected on ${showD(monthEnd(m)).slice(0,-5)}</p><p class="big ${ol.cols[0].cash<0?'bad':''}">${about(ol.cols[0].cash)} EGP</p></div>`:''}</div>
+  <div class="two"><div class="col">${card(1,`<div class="head"><h2>Spent this month</h2></div>${paceChart(cl,sp.total)}
+  ${cats.length?`<ul class="list entries" style="margin-top:14px">${cats.map(([id,v])=>`<li><button class="entry" data-act="cat" data-id="${esc(id)}">${icon(id?cname(id):'')}<span class="main">${esc(cname(id))}<span class="bar"><i style="width:${v/cats[0][1]*100}%"></i></span></span><span class="amt">${egp(v)}</span></button></li>`).join('')}</ul>`:'<p style="margin-top:6px">No spending recorded yet this month. Press Expense to add the first.</p>'}`)}
+  ${live(S.recur).length?card(4,aheadShort()):''}
+  ${card(5,`<div class="head"><h2>Net worth by month</h2></div>${chart(ms.map(k=>{const e=k===m?today():monthEnd(k),x=worth(e);return[showM(k),[['gold',x.gold],['fx',x.fx],['cash',x.cash]],x.total]}))}${keys(MONEY)}`)}</div>
+  <div class="col">${card(2,`<div class="head"><h2>Due in the next 7 days</h2></div>${due.length?`<ul class="list">${due.map(dueRow).join('')}</ul>`:'<p>Nothing due.</p>'}`)}
+  ${card(3,`<div class="head"><h2>Latest entries</h2><a href="#activity">See all</a></div>${days(latest,txs())||'<p>No entries yet.</p>'}`)}
+  ${!cl.length?'':card(6,`<div class="head"><h2>Spending by month</h2></div>${chart([5,4,3,2,1,0].map(i=>{const k=addMonth(m,-i),x=between(cl,k+'-01',monthEnd(k));return[showM(k),[['bill',x.bill],['ever',x.ever]],x.total]}))}${keys(SPEND)}`)}</div></div>`},
  invest(){
   const g=gains(),as=live(S.accounts).filter(a=>a.unit!=='EGP'),tr=newest(txs()).filter(t=>t.type==='transfer'&&unitOf(t.acct)!==unitOf(t.to)),buys=tr.filter(t=>unitOf(t.to)!=='EGP'),sells=tr.filter(t=>unitOf(t.to)==='EGP');
   return`<div class="head"><h2>Invest</h2><div class="row"><button class="go" data-act="buy">Buy</button>${btn('sell','Sell')}</div></div><p class="soft">Press Buy to see what your money gets today. It is recorded only when you press Save.</p>
@@ -480,7 +545,7 @@ const V={
   ${lookPanel()}${devicePanel()}<div class="head"><h2>Backup</h2><div class="row"><button data-act="backup">Download backup</button>${filePick('Import a file')}</div></div><p class="soft">A backup is not encrypted, so keep it somewhere private. Importing adds missing records and never overwrites newer ones.</p>`}
 };
 let planTab='bills',per='day',span='month';
-const line=(l,a,c='')=>`<tr class="${c}"><th scope="row">${l}</th>${a.map(x=>`<td>${x}</td>`).join('')}</tr>`,cols=a=>`<thead><tr>${a.map((x,i)=>`<${i?'th scope="col"':'td'}>${x}</${i?'th':'td'}>`).join('')}</tr></thead>`,whole=n=>nf(Math.round(n),0);
+const line=(l,a,c='')=>`<tr class="${c}"><th scope="row">${l}</th>${a.map(x=>`<td>${x}</td>`).join('')}</tr>`,cols=a=>`<thead><tr>${a.map((x,i)=>`<${i?'th scope="col"':'td'}>${x}</${i?'th':'td'}>`).join('')}</tr></thead>`,whole=n=>hid?DOTS:nf(Math.round(n),0);
 const recRow=x=>`<li><div class="main">${esc(x.name)}<div class="small">${dues(x,today()).length>1?dues(x,today()).length+' not recorded, since ':x.next<=today()?'Not recorded for ':'Next '}${showD(x.next)}${x.cat?', '+esc(cname(x.cat)):''}</div></div><div class="amt">${esc(qty(x.amount,unitOf(x.acct)||'EGP'))}</div>${btn('edit-recur','Edit',x._id,'link')}</li>`;
 const left=x=>`<span class="${x.total<0?'bad':''}">${about(x.total)}</span><div class="small ${x.cash<0?'bad':''}">${about(x.cash)}</div>`,THEN='Your total then<div class="small">of it, in pounds</div>';
 const late=()=>{const b=waiting('expense'),i=waiting('income');return b||i?` This includes ${[b?egp(b)+' of bills':'',i?egp(i)+' of income':''].filter(Boolean).join(' and ')} already due but not recorded yet.`:''};
@@ -511,7 +576,7 @@ const P={
   const x=o.cols,num2=k=>x.map(c=>whole(c[k]));
   return`<div class="cols"><div><div class="head"><h2>Bills and repeating income</h2></div>${group('day','Daily bills')}${group('workday','Working day bills')}${group('week','Weekly bills')}${group('month','Monthly bills')}${group('year','Yearly bills')}${yb?`<p class="all"><span>All planned bills</span><span class="amt">${egp(yb/12)} a month</span></p>`:''}${block('Income','income',inc,egp(yi/12)+' a month')}</div>
   <div><div class="head"><h2>What they add up to, in EGP</h2></div>${any?`<table>${cols(['','Bills','Income','Left over'])}<tbody>${[['A day',365.25],['A week',365.25/7],['A month',12],['A year',1]].map(([l,n])=>line(l,[whole(yb/n),whole(yi/n),whole((yi-yb)/n)],l==='A month'?'sum':'')).join('')}</tbody></table>`:'<p>Add a bill, and the app shows what all of them cost a day, a week, a month and a year.</p>'}
-  <div class="head"><h2>What to expect, in EGP</h2></div>${o.any?`<table>${cols(['','This month','Next month'])}<tbody>${line('Already spent',[whole(x[0].spent),'0'])}${line('Bills to come',num2('bills'))}${line('Everyday spending to come',num2('ever'))}${line('Expected spending',num2('total'),'sum')}${line('Income to come',num2('inn'))}${line('Pounds left at the end',x.map(c=>`<span class="${c.cash<0?'bad':''}">${about(c.cash)}</span>`),'sum')}</tbody></table>`:''}
+  <div class="head"><h2>What to expect, in EGP</h2></div>${o.any?`<table>${cols(['','This month','Next month'])}<tbody>${line('Already spent',[whole(x[0].spent),whole(0)])}${line('Bills to come',num2('bills'))}${line('Everyday spending to come',num2('ever'))}${line('Expected spending',num2('total'),'sum')}${line('Income to come',num2('inn'))}${line('Pounds left at the end',x.map(c=>`<span class="${c.cash<0?'bad':''}">${about(c.cash)}</span>`),'sum')}</tbody></table>`:''}
   <p class="soft" style="margin-top:10px">${o.e.perDay!==null?`Everyday spending is about ${egp(o.e.perDay)} a day, from your last ${o.e.days} days of entries. This is an estimate.`:`Everyday spending can be predicted after 14 days of entries. You have ${o.e.days} so far${o.any?', so only bills are counted here':''}.`}</p></div></div>
   ${any?`<div class="card">${aheadCard()}</div>`:''}
   <div class="card"><div class="head"><h2>What you really spent</h2><div class="tabs" role="group" aria-label="Show spending by">${[['day','Daily'],['week','Weekly'],['month','Monthly']].map(([k,l])=>`<button data-act="per" data-id="${k}" ${per===k?'aria-current="true"':''}>${l}</button>`).join('')}</div></div>
@@ -550,7 +615,7 @@ function drawSim(){
   const dry=q=>q.find(p=>p.cash<-.5)?.date,da=dry(a),db=b&&dry(b),notes=[],goals=live(S.goals).filter(g=>!g.acct&&g.target>now.total);
   if(b?db:da)notes.push(`Your pounds would run out around ${showD(b?db:da)}. After that you would need to sell gold or currency, or spend less.`);
   const sold=list.filter(c=>c.k==='sell').reduce((n,c)=>n+c.v,0);if(sold&&y.g<=1e-9)notes.push('That sells all your gold, or more than you would have.');
-  const row=(l,k)=>line(l,[whole(now[k]),about(x[k]),...(y?[about(y[k])]:[])].map((v,i)=>k==='gold'?`${v}<div class="small">${nf([now,x,y][i].g,1)} g</div>`:v),k==='total'?'sum':'');
+  const row=(l,k)=>line(l,[whole(now[k]),about(x[k]),...(y?[about(y[k])]:[])].map((v,i)=>k==='gold'?`${v}<div class="small">${hid?DOTS:nf([now,x,y][i].g,1)} g</div>`:v),k==='total'?'sum':'');
   const hit=(q,g)=>{const p=q.find(p=>p.total>=g.target);return p?'by '+showD(p.date):'not within this time'};
   const n=live(S.recur).length,inc=recur('income').length;
   $('s-top').innerHTML=`<p class="soft">On ${showD(z.date)} you would have about</p><p class="big answer">${about(z.total)} EGP</p><p>${y?Math.abs(d)<50?'The same total as if nothing changes.':`<b class="${d<0?'bad':'up'}">${about(Math.abs(d))} EGP ${d<0?'less':'more'}</b> than if nothing changes.`:'This is if nothing changes. Press a button to try a change.'}</p>`;
@@ -586,7 +651,7 @@ function shareList(){
   ${s.months?`<p style="margin-top:8px">${spent.length?`Safety money: your pounds cover <b>${nf(w.cash/avg,1)} months</b> of spending. You want ${nf(s.months,1)}, which is ${egp(s.months*avg)}.`:'Safety money: this needs at least one full month of recorded spending.'}</p>`:''}`;
 }
 const LAB={deduct:'Taken off',cost:'Paid for each',want:'Price to wait for',done:'Done on',gold:'Gold %',fx:'Currency %',cash:'Pounds %',months:'Safety months',mode:'Price used',type:'Type',amount:'Amount',acct:'Account',to:'To account',toAmount:'Amount received',cat:'Category',date:'Date',payee:'Payee',note:'Note',name:'Name',unit:'Unit',opening:'Opening balance',openDate:'Opening date',price:'Price',source:'Source',limits:'Limits',every:'Repeats',next:'Next due',target:'Target',by:'Target date',deleted:'Deleted'};
-function fval(k,v){if(v===null||v==='')return'empty';if(k==='acct'||k==='to')return aname(v);if(k==='cat')return cname(v);if(k==='limits')return Object.entries(v).map(([m,n])=>m+': '+nf(n)).join(', ')||'none';if(k==='deleted')return v?'yes':'no';if(k==='every')return EVERY[v]?.[0]||v;if(typeof v==='number')return nf(v,4);return/date|next|by|done/i.test(k)?showD(v):String(v)}
+function fval(k,v){if(v===null||v==='')return'empty';if(k==='acct'||k==='to')return aname(v);if(k==='cat')return cname(v);if(k==='limits')return Object.entries(v).map(([m,n])=>m+': '+(hid?DOTS:nf(n))).join(', ')||'none';if(k==='deleted')return v?'yes':'no';if(k==='every')return EVERY[v]?.[0]||v;if(typeof v==='number')return hid?DOTS:nf(v,4);return/date|next|by|done/i.test(k)?showD(v):String(v)}
 function traces(){
   const out=[],add=(kind,col,r)=>(r.log||[]).forEach((e,i)=>out.push({kind,col,r,e,i}));
   LISTS.forEach(k=>S[k].forEach(r=>add(k,k,r)));Object.entries(txParts).forEach(([c,a])=>a.forEach(r=>add('tx',c,r)));
@@ -595,9 +660,9 @@ function traces(){
 const rname=(k,r)=>k==='tx'?(r.payee||{expense:'Spending',income:'Income',transfer:'Transfer',adjust:'Correction'}[r.type])+' '+qty(r.amount,unitOf(r.acct)||'EGP'):k==='prices'||k==='rates'?UNITS[r.unit]+' price':k==='moves'?'planned move':k==='plan'?r._id==='sim'?'what-if changes':'division of money':r.name;
 function drawActivity(){
   const q=$('f-q').value.trim().toLowerCase(),ty=$('f-type').value,ac=$('f-acct').value,mo=$('f-month').value,ca=$('f-cat').value;
-  const a=newest(txs()).filter(t=>(!ty||t.type===ty)&&(!ac||t.acct===ac||t.to===ac)&&(!ca||t.cat===ca)&&(!mo||t.date.startsWith(mo))&&(!q||[t.payee,t.note,cname(t.cat),aname(t.acct)].join(' ').toLowerCase().includes(q)));
+  const a=newest(txs()).filter(t=>(!ty||t.type===ty)&&(!ac||t.acct===ac||t.to===ac)&&(!ca||(ca==='none'?!t.cat&&(t.type==='expense'||t.type==='income'):t.cat===ca))&&(!mo||t.date.startsWith(mo))&&(!q||[t.payee,t.note,cname(t.cat),aname(t.acct)].join(' ').toLowerCase().includes(q)));
   const sum=k=>a.filter(t=>t.type===k).reduce((s,t)=>s+inEgp(t),0),out=sum('expense'),inn=sum('income');
-  $('activity').innerHTML=`<p style="margin-bottom:8px">${a.length} ${a.length===1?'entry':'entries'}${out?`, <b>${egp(out)} spent</b>`:''}${inn?`, ${egp(inn)} received`:''}</p><ul class="list">${a.slice(0,moreA).map(txRow).join('')}</ul>${a.length>moreA?btn('moreA','Show more'):''}`;
+  $('activity').innerHTML=`<p style="margin-bottom:8px">${a.length} ${a.length===1?'entry':'entries'}${out?`, <b>${egp(out)} spent</b>`:''}${inn?`, ${egp(inn)} received`:''}</p>${days(a.slice(0,moreA),a)}${a.length>moreA?btn('moreA','Show more'):''}`;
 }
 let shownT=[];
 function drawTrace(){
@@ -612,14 +677,16 @@ function draw(){
   const any=live(S.accounts).length>0||(S.accounts.length>0&&(view==='trace'||view==='accounts'));
   const v=!any&&!ready?null:any?view:'start';
   ['start','overview','activity','invest','plan','accounts','trace'].forEach(k=>$('v-'+k).hidden=k!==v);
-  document.querySelectorAll('nav a').forEach(a=>a.hash==='#'+view?a.setAttribute('aria-current','page'):a.removeAttribute('aria-current'));
-  $('add').hidden=!live(S.accounts).length||v==='overview'||v==='invest';
+  document.querySelectorAll('nav a').forEach(a=>a.hash==='#'+view||a.classList.contains('both')&&view==='trace'?a.setAttribute('aria-current','page'):a.removeAttribute('aria-current'));
+  $('add').hidden=!live(S.accounts).length;$('add').classList.toggle('dup',v==='overview'||v==='invest'); // those two have their own buttons on a wide screen
+  $('hide').setAttribute('aria-pressed',hid);$('hide').setAttribute('aria-label',hid?'Show amounts':'Hide amounts');
   if(!v)return;
-  if(v==='activity'){const s=$('f-acct'),o=s.value;s.innerHTML='<option value="">All accounts</option>'+acctOpts().map(([i,l])=>`<option value="${esc(i)}">${esc(l)}</option>`).join('');s.value=o;if(s.selectedIndex<0)s.value='';const c=$('f-cat'),k=c.value;c.innerHTML='<option value="">All categories</option>'+live(S.cats).map(x=>`<option value="${esc(x._id)}">${esc(x.name)}</option>`).join('');c.value=k;if(c.selectedIndex<0)c.value='';drawActivity()}
+  if(v==='activity'){const s=$('f-acct'),o=s.value;s.innerHTML='<option value="">All accounts</option>'+acctOpts().map(([i,l])=>`<option value="${esc(i)}">${esc(l)}</option>`).join('');s.value=o;if(s.selectedIndex<0)s.value='';const c=$('f-cat'),k=c.value;c.innerHTML='<option value="">All categories</option><option value="none">Uncategorised</option>'+live(S.cats).map(x=>`<option value="${esc(x._id)}">${esc(x.name)}</option>`).join('');c.value=k;if(c.selectedIndex<0)c.value='';if(want){for(const i of['f-q','f-type','f-acct'])$(i).value='';c.value=want.cat;$('f-month').value=want.month;want=null}drawActivity()}
   else if(v==='trace')drawTrace();
   else if(v==='plan'&&planTab==='whatif'&&$('s-out')&&document.activeElement?.closest('#sim'))drawSim(); // someone is typing there
   else{$('v-'+v).innerHTML=V[v]();if(v==='plan'&&planTab==='whatif')drawChanges()}
 }
+let want=null; // the category and month to show when Activity opens
 let queued=false;const redraw=()=>{if(!queued){queued=true;requestAnimationFrame(()=>{queued=false;draw()})}};
 function route(){const[h,t]=location.hash.slice(1).split('/');planTab=P[t]?t:'bills';view=['overview','activity','invest','plan','accounts','trace'].includes(h)?h:'overview';draw()}
 addEventListener('hashchange',()=>{route();scrollTo(0,0)});
@@ -658,6 +725,9 @@ const A={
  starter:()=>run(async()=>{const r=[];for(const[n,t]of[['Food','expense'],['Gas','expense'],['Transport','expense'],['Travel','expense'],['Rent and home','expense'],['Phone and internet','expense'],['Health','expense'],['Family','expense'],['Leisure','expense'],['Salary','income'],['Other income','income']])r.push(await save('cats','c-'+n.toLowerCase().replace(/\W+/g,'-'),{name:n,type:t,limits:{},deleted:false}));toast('Categories added',r.filter(Boolean))}),
  post:id=>run(()=>record(id,false)),postall:id=>run(()=>record(id,true)),
  skip:id=>run(async()=>{const r=byId('recur',id),x=await save('recur',id,{next:nextDue(r)},'Skipped');toast(r.name+' skipped',[x])}),
+ pick:(id,b)=>{const s=$('i-'+b.dataset.f);s.value=s.value===id&&b.dataset.f!=='type'?'':id;form.guessed=false;sync()},
+ hide:()=>{hid=!hid;remember('hide',hid?'1':'');['v-overview','v-invest','v-plan','v-accounts','activity','trace'].forEach(i=>$(i).textContent='');draw();if(view==='plan'&&planTab==='whatif')drawChanges()},
+ cat:id=>{want={cat:id||'none',month:today().slice(0,7)};moreA=100;location.hash='activity'},
  mode:()=>{theme.set(theme.dark?'light':'dark');redraw()},look:k=>{theme.set(k);redraw()},per:k=>{per=k;redraw()},span:k=>{span=k;redraw()},
  simadd:k=>{sim.list.push({k,v:'',at:0,down:false});sim.dirty=true;drawChanges();$('s-list').lastElementChild.querySelector('input').focus()},
  simdel:i=>{sim.list.splice(i,1);sim.dirty=true;drawChanges()},simclear:()=>{sim={ahead:sim.ahead,list:[],dirty:true};drawChanges()},
