@@ -21,6 +21,7 @@ await lab(pricesFile,shots,async({device,ok,until,errors})=>{
   ok('Add under Daily bills is already set to daily',await add('day','Lunch',100,day(-3))==='dayexpense');
   await add('week','Cleaner',350,day(2));await add('month','Rent',3000,day(5));await add('year','Insurance',12000,day(40));
   ok('Add under Repeating income is already set to income',await add('income','Salary',20000,day(3))==='monthincome');
+  await pc.see('20,000 EGP a month'); // the tables are drawn a moment after saving
   const Y=365.25,yb=100*Y+350*Y/7+36000+12000;
   for(const[l,n]of[['A day',Y],['A week',Y/7],['A month',12],['A year',1]]){const c=await cells(pc,0,l);ok('bills add up: '+l,near(c[0],yb/n)&&near(c[1],240000/n)&&near(c[2],(240000-yb)/n),JSON.stringify([c,yb/n]))}
   ok('and are grouped',await pc.see('100 EGP a day')&&await pc.see('350 EGP a week')&&await pc.see('3,000 EGP a month')&&await pc.see('12,000 EGP a year'));
