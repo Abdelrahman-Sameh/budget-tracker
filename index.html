@@ -3,19 +3,19 @@
 <title>Budget Tracker</title>
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self'; manifest-src 'self'; worker-src 'self'; connect-src 'self' https://api.github.com https://raw.githubusercontent.com https://api.gold-api.com https://api.fxratesapi.com https://open.er-api.com; base-uri 'none'; form-action 'none'">
-<meta name="referrer" content="no-referrer"><meta name="robots" content="noindex"><meta name="theme-color" content="#0f172a">
+<meta name="referrer" content="no-referrer"><meta name="robots" content="noindex"><meta name="theme-color" content="#1a1b1c">
 <meta name="apple-mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-title" content="Budget">
 <link rel="manifest" href="manifest.json"><link rel="icon" href="icon.png"><link rel="apple-touch-icon" href="icon.png">
 <script src="theme.js"></script>
 <style>@font-face{font-family:"Red Hat Display";font-weight:700 800;font-display:swap;src:url(fonts/display.woff2)}
 @font-face{font-family:"Red Hat Text";font-weight:400 700;font-display:swap;src:url(fonts/text.woff2)}
 /* Colour means money: gold, currency, pounds and spending each keep one colour. Buttons and text stay ink. */
-:root{color-scheme:light;--bg:#eef2f8;--panel:#fff;--raise:#e4eaf4;--line:#d0d9e8;--edge:#8593ad;--ink:#13203a;--soft:#4d5b78;--on:#fff;--link:#2446b8;
- --gold:#c98f0a;--fx:#12a594;--cash:#3558d4;--bill:#b03a78;--ever:#dc7430;--goldbox:#eebb3c;--fxbox:#4cc4b5;--cashbox:#3558d4;--oncash:#fff;
+:root{color-scheme:light;--bg:#eef2f8;--panel:#fff;--raise:#e4eaf4;--line:#d0d9e8;--edge:#8593ad;--ink:#13203a;--soft:#4d5b78;--on:#fff;--link:#13203a;
+ --gold:#c98f0a;--fx:#12a594;--cash:#1f6fc4;--bill:#b03a78;--ever:#dc7430;--goldbox:#eebb3c;--fxbox:#4cc4b5;--cashbox:#1f6fc4;--oncash:#fff;
  --bad:#c9372c;--badtext:#b3261e;--badbg:#fdeceb;--good:#0a6b52;--shade:#13203a66}
-[data-theme=dark]{color-scheme:dark;--bg:#0f172a;--panel:#18223b;--raise:#243152;--line:#2c3a5e;--edge:#6b7ba3;--ink:#edf1fb;--soft:#a9b6d3;--on:#0f172a;--link:#a9bdff;
- --gold:#c08d1c;--fx:#22a093;--cash:#6483f2;--bill:#d9659c;--ever:#c9803a;--goldbox:#dcab3c;--fxbox:#3bb3a5;--cashbox:#7b96f5;--oncash:#0b1430;
- --bad:#e5604f;--badtext:#ff9d8a;--badbg:#3a2130;--good:#6fd6a8;--shade:#040817cc}
+[data-theme=dark]{color-scheme:dark;--bg:#1a1b1c;--panel:#262829;--raise:#36393b;--line:#3b3e40;--edge:#878b8e;--ink:#f3f2ef;--soft:#b9bbbc;--on:#1a1b1c;--link:#f3f2ef;
+ --gold:#c08d1c;--fx:#25a585;--cash:#4784e6;--bill:#d9659c;--ever:#c9803a;--goldbox:#e0b040;--fxbox:#45b596;--cashbox:#5b9bec;--oncash:#101a26;
+ --bad:#e5604f;--badtext:#ff9d8a;--badbg:#40272a;--good:#7fd1a0;--shade:#000000b3}
 *{box-sizing:border-box;min-width:0}
 html,body{margin:0;background:var(--bg)}
 body{color:var(--ink);font:16px/1.5 "Red Hat Text",system-ui,sans-serif;overflow-x:clip;padding-bottom:110px}
@@ -38,7 +38,9 @@ button:hover,.file:hover{background:var(--raise)}
 button.go{background:var(--ink);color:var(--on);border-color:var(--ink);font-weight:700}
 button.go:hover{background:var(--ink);opacity:.88}
 button.link{border:0;padding:8px;background:none;color:var(--link);min-height:44px;text-align:start}
-button.link:hover{text-decoration:underline}
+button.link.bad{color:var(--badtext)}
+button.link,main a{text-decoration:underline;text-decoration-color:var(--edge);text-decoration-thickness:1px;text-underline-offset:4px}
+button.link:hover,main a:hover{text-decoration-color:currentColor}
 :focus-visible,.file:focus-within{outline:3px solid var(--link);outline-offset:2px}
 .file input{position:absolute;opacity:0;width:1px;height:1px}
 nav{display:flex;gap:4px}
@@ -118,7 +120,7 @@ dialog .row{margin-top:18px}
 .plot .tick span{position:absolute;right:100%;top:-10px;padding-inline-end:8px;white-space:nowrap}
 .keys svg{width:26px;height:8px;margin-inline-end:6px;vertical-align:2px}.keys line{stroke-width:2}
 .tabs{display:flex;gap:4px;background:var(--raise);border-radius:12px;padding:4px;margin:4px 0 4px;width:fit-content;max-width:100%}
-.tabs a,.tabs button{color:var(--soft);text-decoration:none;font-weight:500;padding:9px 16px;border-radius:9px;min-height:44px;border:0;background:none;display:flex;align-items:center;text-align:center;justify-content:center}
+.tabs a,.tabs button{color:var(--soft);text-decoration:none!important;font-weight:500;padding:9px 16px;border-radius:9px;min-height:44px;border:0;background:none;display:flex;align-items:center;text-align:center;justify-content:center}
 .tabs [aria-current]{background:var(--panel);color:var(--ink);font-weight:700}
 table{border-collapse:collapse;width:100%;font-variant-numeric:tabular-nums}
 th,td{padding:9px 0 9px 12px;text-align:end;border-top:1px solid var(--line)}
@@ -126,8 +128,9 @@ th:first-child,td:first-child{text-align:start;padding-inline-start:0}
 thead th,thead td{font-weight:500;font-size:14px;color:var(--soft);border-top:0;vertical-align:bottom}
 tbody th{font-weight:400}
 tr.sum>*{font-weight:700;border-top-color:var(--edge)}
+.all{display:flex;justify-content:space-between;gap:12px;font-weight:700;border-block:1px solid var(--edge);padding:12px 0;margin:4px 0}
 .every{border-top:1px solid var(--line);padding:8px 0 4px}
-.head+.every{border-top:0}
+.head+.every,.all+.every{border-top:0}
 .every .title{display:flex;align-items:center;justify-content:space-between;gap:12px}
 .every .title .row{flex-wrap:nowrap}.every .title h3{flex:1}
 .every .list>li{padding:6px 0;border:0}

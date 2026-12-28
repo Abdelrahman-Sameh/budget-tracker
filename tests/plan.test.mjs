@@ -27,6 +27,18 @@ await lab(pricesFile,shots,async({device,ok,until,errors})=>{
   // a form opened in the same moment as another closes must still save
   await pc.js(`(()=>{const q=s=>document.querySelector(s);q('[data-act=recur][data-id=day]').click();q('[data-act=close]').click();q('[data-act=goals],[data-act=recur][data-id=week]').click()})()`);await wait(150);
   await pc.fill({'i-name':'Quick','i-amount':'1','i-next':day(3)});await pc.save();ok('a form opened right after another still saves',true);await pc.js(`store.write('recur',r=>{for(const k in r)if(r[k].name==='Quick')r[k].deleted=true})`);
+  // planned ahead, before anything is recorded: 4 lunches are already due
+  const clamp0=(b,k)=>{const x=new Date(b+'T12:00'),l=new Date(x.getFullYear(),x.getMonth()+k+1,0);return ymd(new Date(l.getFullYear(),l.getMonth(),Math.min(x.getDate(),l.getDate())))};
+  const rents=new Set(Array.from({length:62},(_,k)=>clamp0(day(5),k))),pays=new Set(Array.from({length:62},(_,k)=>clamp0(day(3),k))),insures=new Set(Array.from({length:6},(_,k)=>clamp0(day(40),12*k)));
+  const plan=(from,to)=>{let b=from===T?400:0,i=0;for(let n=1;day(n)<=to;n++){const d=day(n);if(d<=from)continue;b+=100+(n>=2&&(n-2)%7===0?350:0)+(rents.has(d)?3000:0)+(insures.has(d)?12000:0);if(pays.has(d))i+=20000}return{b,i}};
+  const rows=()=>pc.js(`[...[...document.querySelectorAll('#v-plan .card')].find(c=>c.innerText.includes('Planned ahead')).querySelectorAll('tbody tr')].map(r=>[...r.cells].slice(1).map(c=>c.firstChild.textContent).concat(r.cells[3].querySelector('div').textContent))`).then(a=>a.map(r=>r.map(num)));
+  const own=100000+1000*Q.e+10*Q.g;await pc.go('activity');await pc.go('plan');
+  for(const[tab,n,end]of[['Weekly',8,i=>day(7*(i+1))],['Monthly',12,i=>{const d=new Date();return ymd(new Date(d.getFullYear(),d.getMonth()+i+1,0))}],['Yearly',5,i=>(new Date().getFullYear()+i)+'-12-31']]){
+    await pc.js(`[...document.querySelectorAll('[data-act=span]')].find(b=>b.textContent==='${tab}').click()`);await wait(150);const a=await rows();let from=T,sb=0,si=0,good=a.length===n+1,why='';
+    for(let i=0;i<n;i++){const w=plan(from,end(i));from=end(i);sb+=w.b;si+=w.i;if(!(near(a[i][0],w.b)&&near(a[i][1],w.i)&&near(a[i][2],own+si-sb,51)&&near(a[i][3],100000+si-sb,51))){good=false;why||=JSON.stringify([i,a[i],w,own+si-sb])}}
+    ok('planned ahead, '+tab.toLowerCase()+': bills, income and total',good&&near(a[n][0],sb)&&near(a[n][1],si),why+JSON.stringify(a[n]))}
+  ok('says what is due but not recorded',await pc.see('This includes 400 EGP of bills already due but not recorded yet'));ok('all planned bills are added up',await pc.see('All planned bills')&&await pc.see(Math.round(yb/12).toLocaleString('en-US')+' EGP a month'));
+  await pc.go('overview');const o1=await cells(pc,0,'Next 7 days'),o2=await cells(pc,0,'Next year'),w7=plan(T,day(7)),wy=plan(T,clamp0(T,12));ok('Overview shows planned bills and the total after them',near(o1[0],w7.b)&&near(o1[1],own+w7.i-w7.b,51)&&near(o2[0],wy.b)&&near(o2[1],own+wy.i-wy.b,51),JSON.stringify([o1,o2,w7,wy]));
   // missed days are recorded together
   await pc.go('overview');await pc.see('4 not recorded, since');await pc.click('Record all 4');await pc.see('Lunch recorded 4 times');
   const lunch=d=>d.js(`Array.from({length:3},(_,i)=>store.list('tx'+(new Date().getFullYear()-1+i))).flat().filter(t=>t.payee==='Lunch'&&!t.deleted).map(t=>t.date).sort()`);
@@ -46,8 +58,8 @@ await lab(pricesFile,shots,async({device,ok,until,errors})=>{
   await pc.js(`store.write('tx'+new Date().getFullYear(),r=>{for(let i=0;i<20;i++){const d=new Date();d.setDate(d.getDate()-i);r['e'+i]={type:'expense',amount:210,acct:'cash',date:d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0'),cat:'food',payee:'Shop',note:'',log:[]}}})`);
   await pc.see('Everyday spending is about 210 EGP a day');ok('everyday spending leaves out bills',true);
   const bus=20*work,spentAll=20*210+400+bus,cash0=100000-spentAll;
-  const c7=await cells(pc,2,'Last 7 days');ok('last 7 days: bills and everyday are separate',near(c7[1],7*210)&&c7[0]>=400&&near(c7[2],c7[0]+c7[1]),JSON.stringify(c7));
-  ok('today',JSON.stringify((await cells(pc,2,'Today')).slice(1,2))==='[210]');
+  const c7=await cells(pc,3,'Last 7 days');ok('last 7 days: bills and everyday are separate',near(c7[1],7*210)&&c7[0]>=400&&near(c7[2],c7[0]+c7[1]),JSON.stringify(c7));
+  ok('today',JSON.stringify((await cells(pc,3,'Today')).slice(1,2))==='[210]');
   // this month and next month, day by day
   const D=new Date(),end1=ymd(new Date(D.getFullYear(),D.getMonth()+1,0)),end2=ymd(new Date(D.getFullYear(),D.getMonth()+2,0));
   const clamp=(b,k)=>{const x=new Date(b+'T12:00'),l=new Date(x.getFullYear(),x.getMonth()+k+1,0);return ymd(new Date(l.getFullYear(),l.getMonth(),Math.min(x.getDate(),l.getDate())))};
@@ -57,7 +69,7 @@ await lab(pricesFile,shots,async({device,ok,until,errors})=>{
   ok('bills to come, this month and next',near(B[0],w1.bills)&&near(B[1],w2.bills),JSON.stringify([B,w1,w2]));ok('income to come',near(I[0],w1.inn)&&near(I[1],w2.inn),JSON.stringify(I));ok('everyday spending to come',near(E[0],w1.ev)&&near(E[1],w2.ev),JSON.stringify(E));
   const c1=cash0+w1.inn-w1.bills-w1.ev,c2=c1+w2.inn-w2.bills-w2.ev;ok('pounds left at the end',near(L[0],c1,51)&&near(L[1],c2,51),JSON.stringify([L,c1,c2]));
   if(shots)await pc.shot('plan-bills-light');
-  const bars=()=>pc.js(`document.querySelectorAll('#v-plan .chart>div').length`);ok('spending by day',await bars()===14);await pc.click('Monthly');await wait(150);ok('spending by month',await bars()===6);await pc.click('Weekly');await wait(150);ok('spending by week',await bars()===8);
+  const bars=()=>pc.js(`document.querySelectorAll('#v-plan .chart>div').length`);ok('spending by day',await bars()===14);await pc.click('[data-act=per][data-id=month]');await wait(150);ok('spending by month',await bars()===6);await pc.click('[data-act=per][data-id=week]');await wait(150);ok('spending by week',await bars()===8);
   // limits show where a category is heading
   await pc.go('plan/limits');const dim=Number(T.slice(8)),inMonth=Math.min(20,dim),head=210*inMonth+(dim>=7?210*inMonth/Math.min(dim,20)*(Number(end1.slice(8))-dim):0);
   if(dim>=7){const t=await pc.js(`document.querySelector('#v-plan').innerText`),g=num(t.match(/heading for ([\d,]+)/)?.[1]||'0');ok('a limit shows where it is heading',near(g,head,51),[g,head])}else ok('no early guess in the first week',!(await pc.js(`document.querySelector('#v-plan').innerText`)).includes('heading for'));
@@ -83,8 +95,8 @@ await lab(pricesFile,shots,async({device,ok,until,errors})=>{
   await pc.click('Living costs change');await put(5,'20');ok('the answer stays in sight while typing',await ph.js(`(()=>{const e=document.querySelector('#s-list .change:last-child');e.scrollIntoView({block:'end'});const a=document.getElementById('s-top').getBoundingClientRect();return a.top>=-1&&a.bottom<innerHeight})()`));P=await cells(pc,0,'Egyptian pounds');let c=cash0,q=T;for(let k=1;k<=12;k++){const z=clamp(T,k),x=walk(q,z);c+=x.inn-(x.bills+x.ev)*1.2**(k/12)+1000-2000;q=z}ok('living costs 20% higher',near(P[2],c-50000+5*Q.g,51),JSON.stringify([P,c-50000+5*Q.g]));
   await pc.click('Start again');ok('start again clears the list',await pc.js(`document.querySelectorAll('#s-list .change').length`)===0);
   // colours
-  const bg=d=>d.js(`getComputedStyle(document.body.parentNode).backgroundColor`);ok('follows the device: light on the PC, dark on the iPhone',await bg(pc)==='rgb(238, 242, 248)'&&await bg(ph)==='rgb(15, 23, 42)',[await bg(pc),await bg(ph)]);
-  await pc.click('#mode');ok('the button switches to dark',await bg(pc)==='rgb(15, 23, 42)');await pc.reload();await pc.see('Synced');ok('and stays after reopening',await bg(pc)==='rgb(15, 23, 42)');
+  const bg=d=>d.js(`getComputedStyle(document.body.parentNode).backgroundColor`);ok('follows the device: light on the PC, dark on the iPhone',await bg(pc)==='rgb(238, 242, 248)'&&await bg(ph)==='rgb(26, 27, 28)',[await bg(pc),await bg(ph)]);
+  await pc.click('#mode');ok('the button switches to dark',await bg(pc)==='rgb(26, 27, 28)');await pc.reload();await pc.see('Synced');ok('and stays after reopening',await bg(pc)==='rgb(26, 27, 28)');
   await pc.go('accounts');await pc.click('Same as device');ok('back to the device setting',await bg(pc)==='rgb(238, 242, 248)');
   for(const v of['overview','activity','invest','plan/bills','plan/whatif','plan/limits','plan/goals','accounts','trace']){await ph.go(v);const w=await ph.js('document.documentElement.scrollWidth');if(w>390)ok('no sideways scrolling on '+v,false,w)}ok('every screen fits the iPhone',true);
   if(shots){for(const v of['overview','plan/bills','plan/whatif','plan/limits','accounts']){await ph.go(v);await wait(250);await ph.shot('ph-dark-'+v.replace('/','-'))}await ph.raw('Emulation.setEmulatedMedia',{features:[{name:'prefers-color-scheme',value:'light'}]});await ph.go('overview');await wait(250);await ph.shot('ph-light-overview');

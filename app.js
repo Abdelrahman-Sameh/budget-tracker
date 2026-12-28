@@ -178,6 +178,10 @@ function heading(c,list){
   const mine=between(list.filter(x=>x.cat===c._id),m+'-01',t);
   return mine.total+recur('expense').filter(r=>r.cat===c._id).reduce((n,r)=>n+recEgp(r)*dues(r,monthEnd(m)).length,0)+mine.ever/days*daysTo(t,monthEnd(m));
 }
+// Every planned bill and income between the given dates, recorded or not, and what would be left after each step. Everyday spending is not in it.
+function planned(dates){const f=flows(dates),q=project(f,[],0);return f.slice(1).map((x,i)=>({date:x.date,bills:sumEgp(x.out),inn:sumEgp(x.inn),cash:q[i+1].cash,total:q[i+1].total}))}
+// Repeating entries whose day has come but which are not recorded yet, in EGP.
+const waiting=type=>recur(type).reduce((n,x)=>n+recEgp(x)*dues(x,today()).length,0);
 const about=n=>nf(Math.round(n/100)*100,0);
 
 /* ---------- storage: each record carries its own change log, written in the same save ---------- */
@@ -455,7 +459,7 @@ const V={
   <div class="cols"><div><div class="head"><h2>Due in the next 7 days</h2></div>${due.length?`<ul class="list">${due.map(dueRow).join('')}</ul>`:'<p>Nothing due.</p>'}
   <div class="head"><h2>Spent this month: ${egp(sp.total)}</h2></div><p class="soft">Income ${egp(inc.total)}, so ${inc.total>=sp.total?egp(inc.total-sp.total)+' kept':egp(sp.total-inc.total)+' more out than in'}.</p>
   ${cats.length?`<ul class="list even" style="margin-top:12px">${cats.map(([id,v])=>`<li><div class="main">${esc(cname(id))}<div class="bar"><i style="width:${v/cats[0][1]*100}%"></i></div></div><div class="amt">${egp(v)}</div></li>`).join('')}</ul>`:'<p style="margin-top:12px">No spending recorded yet this month.</p>'}</div>
-  <div><div class="head"><h2>Latest entries</h2></div><ul class="list">${newest(txs()).slice(0,5).map(txRow).join('')||'<li>No entries yet.</li>'}</ul></div>
+  <div>${live(S.recur).length?aheadShort():''}<div class="head"><h2>Latest entries</h2></div><ul class="list">${newest(txs()).slice(0,5).map(txRow).join('')||'<li>No entries yet.</li>'}</ul></div>
   <div><div class="head"><h2>Net worth by month</h2></div>${chart(ms.map(k=>{const e=k===m?today():monthEnd(k),x=worth(e);return[showM(k),[['gold',x.gold],['fx',x.fx],['cash',x.cash]],x.total]}))}${keys(MONEY)}</div>
   <div><div class="head"><h2>Spending by month</h2></div>${chart([5,4,3,2,1,0].map(i=>{const k=addMonth(m,-i),x=between(cl,k+'-01',monthEnd(k));return[showM(k),[['bill',x.bill],['ever',x.ever]],x.total]}))}${keys(SPEND)}</div></div>`},
  invest(){
@@ -475,9 +479,28 @@ const V={
   ${livePanel()}<div class="head"><h2>Price history</h2>${btn('price','Add a price')}</div><p class="soft">Past months keep the price that applied then.</p><ul class="list" style="margin-top:12px">${live(S.prices).sort((a,b)=>(b.date+b.at).localeCompare(a.date+a.at)).slice(0,12).map(p=>`<li><div class="main">${esc(UNITS[p.unit]||p.unit)}<div class="small">${showD(p.date)}${p.source?', '+esc(p.source):''}</div></div><div class="amt">${nf(p.price)} EGP</div>${p.auto?'':btn('edit-prices','Edit',p._id,'link')}</li>`).join('')||'<li>No prices saved yet.</li>'}</ul>
   ${lookPanel()}${devicePanel()}<div class="head"><h2>Backup</h2><div class="row"><button data-act="backup">Download backup</button>${filePick('Import a file')}</div></div><p class="soft">A backup is not encrypted, so keep it somewhere private. Importing adds missing records and never overwrites newer ones.</p>`}
 };
-let planTab='bills',per='day';
+let planTab='bills',per='day',span='month';
 const line=(l,a,c='')=>`<tr class="${c}"><th scope="row">${l}</th>${a.map(x=>`<td>${x}</td>`).join('')}</tr>`,cols=a=>`<thead><tr>${a.map((x,i)=>`<${i?'th scope="col"':'td'}>${x}</${i?'th':'td'}>`).join('')}</tr></thead>`,whole=n=>nf(Math.round(n),0);
-const recRow=x=>`<li><div class="main">${esc(x.name)}<div class="small">Next ${showD(x.next)}${x.cat?', '+esc(cname(x.cat)):''}</div></div><div class="amt">${esc(qty(x.amount,unitOf(x.acct)||'EGP'))}</div>${btn('edit-recur','Edit',x._id,'link')}</li>`;
+const recRow=x=>`<li><div class="main">${esc(x.name)}<div class="small">${dues(x,today()).length>1?dues(x,today()).length+' not recorded, since ':x.next<=today()?'Not recorded for ':'Next '}${showD(x.next)}${x.cat?', '+esc(cname(x.cat)):''}</div></div><div class="amt">${esc(qty(x.amount,unitOf(x.acct)||'EGP'))}</div>${btn('edit-recur','Edit',x._id,'link')}</li>`;
+const left=x=>`<span class="${x.total<0?'bad':''}">${about(x.total)}</span><div class="small ${x.cash<0?'bad':''}">${about(x.cash)}</div>`,THEN='Your total then<div class="small">of it, in pounds</div>';
+const late=()=>{const b=waiting('expense'),i=waiting('income');return b||i?` This includes ${[b?egp(b)+' of bills':'',i?egp(i)+' of income':''].filter(Boolean).join(' and ')} already due but not recorded yet.`:''};
+// Planned bills week by week, month by month or year by year, with the total that would be left after each.
+function aheadCard(){
+  const t=today(),m=t.slice(0,7),y=Number(t.slice(0,4)),n={week:8,month:12,year:5}[span];
+  const ends=Array.from({length:n},(_,i)=>span==='week'?plusDays(t,7*(i+1)):span==='month'?monthEnd(addMonth(m,i)):(y+i)+'-12-31');
+  const name=(d,i)=>span==='week'?'Until '+showD(d).slice(0,-5):span==='year'?(i?d.slice(0,4):'Rest of '+y):i?parseD(d).toLocaleDateString('en-GB',{month:'short',year:'numeric'}):'Rest of '+showM(m);
+  const a=planned([t,...ends]),sum=k=>a.reduce((s,x)=>s+x[k],0),dry=a.find(x=>x.cash<0);
+  return`<div class="head"><h2>Planned ahead, in EGP</h2><div class="tabs" role="group" aria-label="Show planned bills by">${[['week','Weekly'],['month','Monthly'],['year','Yearly']].map(([k,l])=>`<button data-act="span" data-id="${k}" ${span===k?'aria-current="true"':''}>${l}</button>`).join('')}</div></div>
+  <p class="soft">Every planned bill and income is counted, recorded or not. Everyday spending is not.${late()}</p>
+  ${dry?`<div class="note"><span>With these bills, your pounds would run out by ${showD(dry.date)}.</span></div>`:''}
+  <table style="margin-top:10px">${cols(['','Planned bills','Planned income',THEN])}<tbody>${a.map((x,i)=>line(name(x.date,i),[whole(x.bills),whole(x.inn),left(x)])).join('')}${line('All '+n+' '+span+'s',[whole(sum('bills')),whole(sum('inn')),left(a.at(-1))],'sum')}</tbody></table>
+  ${recur('income').length?'':'<p class="soft" style="margin-top:10px">No income is planned, so the total only goes down. Add your salary beside Income.</p>'}`;
+}
+// The same on Overview, in three lines.
+function aheadShort(){
+  const t=today(),a=planned([t,plusDays(t,7),plusMonths(t,1),plusMonths(t,12)]);let b=0;
+  return`<div class="head"><h2>Planned bills, in EGP</h2><a href="#plan/bills">See all</a></div><table>${cols(['','Bills',THEN])}<tbody>${a.map((x,i)=>line(['Next 7 days','Next month','Next year'][i],[whole(b+=x.bills),left(x)])).join('')}</tbody></table><p class="soft" style="margin-top:8px">${recur('income').length?'After planned bills and income':'After planned bills'}, recorded or not.${late()}</p>`;
+}
 const P={
  bills(){
   const t=today(),m=t.slice(0,7),list=costs(),o=outlook(),yb=yearly('expense'),yi=yearly('income'),any=live(S.recur).length>0;
@@ -486,10 +509,11 @@ const P={
   const bars={day:()=>Array.from({length:14},(_,i)=>{const d=plusDays(t,i-13);return[String(parseD(d).getDate()),d,d]}),week:()=>Array.from({length:8},(_,i)=>{const b=plusDays(t,(i-7)*7);return[showD(plusDays(b,-6)).slice(0,-5),plusDays(b,-6),b]}),month:()=>Array.from({length:6},(_,i)=>{const k=addMonth(m,i-5);return[showM(k),k+'-01',monthEnd(k)]})}[per]();
   const used=[['Today',t],['Last 7 days',plusDays(t,-6)],['This month',m+'-01'],['This year',t.slice(0,4)+'-01-01']].map(([l,a])=>[l,between(list,a,t)]);
   const x=o.cols,num2=k=>x.map(c=>whole(c[k]));
-  return`<div class="cols"><div><div class="head"><h2>Bills and repeating income</h2></div>${group('day','Daily bills')}${group('workday','Working day bills')}${group('week','Weekly bills')}${group('month','Monthly bills')}${group('year','Yearly bills')}${block('Income','income',inc,egp(yi/12)+' a month')}</div>
+  return`<div class="cols"><div><div class="head"><h2>Bills and repeating income</h2></div>${group('day','Daily bills')}${group('workday','Working day bills')}${group('week','Weekly bills')}${group('month','Monthly bills')}${group('year','Yearly bills')}${yb?`<p class="all"><span>All planned bills</span><span class="amt">${egp(yb/12)} a month</span></p>`:''}${block('Income','income',inc,egp(yi/12)+' a month')}</div>
   <div><div class="head"><h2>What they add up to, in EGP</h2></div>${any?`<table>${cols(['','Bills','Income','Left over'])}<tbody>${[['A day',365.25],['A week',365.25/7],['A month',12],['A year',1]].map(([l,n])=>line(l,[whole(yb/n),whole(yi/n),whole((yi-yb)/n)],l==='A month'?'sum':'')).join('')}</tbody></table>`:'<p>Add a bill, and the app shows what all of them cost a day, a week, a month and a year.</p>'}
   <div class="head"><h2>What to expect, in EGP</h2></div>${o.any?`<table>${cols(['','This month','Next month'])}<tbody>${line('Already spent',[whole(x[0].spent),'0'])}${line('Bills to come',num2('bills'))}${line('Everyday spending to come',num2('ever'))}${line('Expected spending',num2('total'),'sum')}${line('Income to come',num2('inn'))}${line('Pounds left at the end',x.map(c=>`<span class="${c.cash<0?'bad':''}">${about(c.cash)}</span>`),'sum')}</tbody></table>`:''}
   <p class="soft" style="margin-top:10px">${o.e.perDay!==null?`Everyday spending is about ${egp(o.e.perDay)} a day, from your last ${o.e.days} days of entries. This is an estimate.`:`Everyday spending can be predicted after 14 days of entries. You have ${o.e.days} so far${o.any?', so only bills are counted here':''}.`}</p></div></div>
+  ${any?`<div class="card">${aheadCard()}</div>`:''}
   <div class="card"><div class="head"><h2>What you really spent</h2><div class="tabs" role="group" aria-label="Show spending by">${[['day','Daily'],['week','Weekly'],['month','Monthly']].map(([k,l])=>`<button data-act="per" data-id="${k}" ${per===k?'aria-current="true"':''}>${l}</button>`).join('')}</div></div>
   ${list.length?`${chart(bars.map(([l,a,b])=>{const y=between(list,a,b);return[l,[['bill',y.bill],['ever',y.ever]],y.total]}))}${keys(SPEND)}
   <table style="margin-top:18px">${cols(['EGP','Bills','Everyday','Total'])}<tbody>${used.map(([l,y])=>line(l,[whole(y.bill),whole(y.ever),`<b>${whole(y.total)}</b>`])).join('')}</tbody></table>`:'<p>No spending recorded yet.</p>'}</div>`},
@@ -634,7 +658,7 @@ const A={
  starter:()=>run(async()=>{const r=[];for(const[n,t]of[['Food','expense'],['Gas','expense'],['Transport','expense'],['Travel','expense'],['Rent and home','expense'],['Phone and internet','expense'],['Health','expense'],['Family','expense'],['Leisure','expense'],['Salary','income'],['Other income','income']])r.push(await save('cats','c-'+n.toLowerCase().replace(/\W+/g,'-'),{name:n,type:t,limits:{},deleted:false}));toast('Categories added',r.filter(Boolean))}),
  post:id=>run(()=>record(id,false)),postall:id=>run(()=>record(id,true)),
  skip:id=>run(async()=>{const r=byId('recur',id),x=await save('recur',id,{next:nextDue(r)},'Skipped');toast(r.name+' skipped',[x])}),
- mode:()=>{theme.set(theme.dark?'light':'dark');redraw()},look:k=>{theme.set(k);redraw()},per:k=>{per=k;redraw()},
+ mode:()=>{theme.set(theme.dark?'light':'dark');redraw()},look:k=>{theme.set(k);redraw()},per:k=>{per=k;redraw()},span:k=>{span=k;redraw()},
  simadd:k=>{sim.list.push({k,v:'',at:0,down:false});sim.dirty=true;drawChanges();$('s-list').lastElementChild.querySelector('input').focus()},
  simdel:i=>{sim.list.splice(i,1);sim.dirty=true;drawChanges()},simclear:()=>{sim={ahead:sim.ahead,list:[],dirty:true};drawChanges()},
  simsave:()=>run(async()=>{const x=await save('plan','sim',{ahead:sim.ahead,list:sim.list,deleted:false});sim.dirty=false;drawChanges();toast('Changes saved. They open the same on your other devices.',x?[x]:[])}),
