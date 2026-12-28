@@ -1,32 +1,8 @@
 // Drives the real app in Edge as two separate devices against the pretend GitHub.
 // Run: node web/tests/app.test.mjs PRICES.json IMPORT.json [folder for screenshots]
-import{spawn}from'node:child_process';import fs from'node:fs';import os from'node:os';import path from'node:path';import{start}from'./fake_github.mjs';
-const[,,pricesFile,importFile,shots]=process.argv,wait=ms=>new Promise(r=>setTimeout(r,ms));
-const prof=fs.mkdtempSync(path.join(os.tmpdir(),'bt-'));
-const edge=spawn('C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe',['--headless=new','--remote-debugging-port=0','--user-data-dir='+prof,'--no-first-run','about:blank'],{stdio:'ignore'});
-const gh=await start(0,pricesFile);let bad=0,ws;
-const ok=(n,c,x='')=>{if(!c)bad++;console.log(c?'ok  ':'FAIL',n,c?'':x)};
-const until=async(f,n,ms=8000)=>{const e=Date.now()+ms;for(;;){let v;try{v=await f()}catch{}if(v)return v;if(Date.now()>e)throw Error('timeout: '+n);await wait(80)}};
-try{
-  const pf=path.join(prof,'DevToolsActivePort'),[port,p]=(await until(()=>fs.existsSync(pf)&&fs.readFileSync(pf,'utf8').includes('/')&&fs.readFileSync(pf,'utf8'),'edge')).split('\n');
-  ws=new WebSocket('ws://127.0.0.1:'+port+p.trim());await new Promise(r=>ws.onopen=r);
-  let n=0;const waiting={},errors=[];
-  ws.onmessage=m=>{const j=JSON.parse(m.data);if(j.id){waiting[j.id]?.(j);delete waiting[j.id]}else if(j.method==='Runtime.exceptionThrown')errors.push(j.params.exceptionDetails.exception?.description||j.params.exceptionDetails.text);else if(j.method==='Log.entryAdded'&&/Content Security|Refused/.test(j.params.entry.text))errors.push(j.params.entry.text)};
-  const cmd=(method,params={},sessionId)=>new Promise((r,no)=>{const id=++n;waiting[id]=j=>j.error?no(Error(method+': '+j.error.message)):r(j.result);ws.send(JSON.stringify({id,method,params,sessionId}))});
-  async function device(name,w,h,mobile){
-    const{browserContextId}=await cmd('Target.createBrowserContext'),{targetId}=await cmd('Target.createTarget',{url:'about:blank',browserContextId}),{sessionId:s}=await cmd('Target.attachToTarget',{targetId,flatten:true});
-    const c=(m,p)=>cmd(m,p,s);await c('Runtime.enable');await c('Log.enable');await c('Page.enable');
-    await c('Emulation.setDeviceMetricsOverride',{width:w,height:h,deviceScaleFactor:mobile?2:1,mobile});if(mobile)await c('Emulation.setUserAgentOverride',{userAgent:'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X)'});
-    await c('Page.navigate',{url:gh.url});
-    const d={js:async e=>{const r=await c('Runtime.evaluate',{expression:e,awaitPromise:true,returnByValue:true});if(r.exceptionDetails)throw Error(r.exceptionDetails.exception?.description);return r.result.value},
-      see:(t,ms)=>until(()=>d.js(`document.body.innerText.includes(${JSON.stringify(t)})`),name+' shows '+t,ms).then(()=>true,async e=>{throw Error(e.message+'\n'+(await d.js('document.body.innerText')).slice(0,900))}),
-      fill:o=>d.js(`for(const[k,v]of Object.entries(${JSON.stringify(o)})){const e=document.getElementById(k);e.value=v;e.dispatchEvent(new Event('input',{bubbles:true}))}`),
-      click:q=>d.js(`(()=>{const e=[...document.querySelectorAll('button,a')].find(x=>x.offsetParent&&(x.matches(${JSON.stringify(/^[.#[]/.test(q)?q:'nope')})||x.textContent.trim()===${JSON.stringify(q)}));if(!e)throw Error('no button '+${JSON.stringify(q)});e.click()})()`),
-      save:async()=>{await d.click('Save');await until(()=>d.js(`!document.getElementById('dlg').open`),'dialog closes').catch(async e=>{throw Error(e.message+': '+await d.js(`document.getElementById('err').textContent`))})},
-      go:async v=>{await d.js(`location.hash=${JSON.stringify(v)}`);await wait(250)},reload:()=>c('Page.reload'),pull:()=>d.js('store.pull().catch(()=>{})'),
-      shot:async f=>{if(!shots)return;const h2=await d.js('document.documentElement.scrollHeight');await c('Emulation.setDeviceMetricsOverride',{width:w,height:f.includes('dlg')?h:Math.min(h2,2600),deviceScaleFactor:1,mobile});await wait(250);const r=await c('Page.captureScreenshot',{format:'png'});fs.writeFileSync(path.join(shots,f+'.png'),Buffer.from(r.data,'base64'));await c('Emulation.setDeviceMetricsOverride',{width:w,height:h,deviceScaleFactor:mobile?2:1,mobile})}};
-    return d;
-  }
+import fs from'node:fs';import{lab,wait}from'./devices.mjs';
+const[,,pricesFile,importFile,shots]=process.argv;
+await lab(pricesFile,shots,async({device,gh,ok,until,errors})=>{
   const pc=await device('PC',1280,900,false),ph=await device('iPhone',390,844,true);
   // connecting
   await pc.see('Connect your private storage');await pc.shot('1-connect');
@@ -91,7 +67,7 @@ try{
   // expired key
   gh.token='new-key';await pc.pull();ok('explains an expired key',await pc.see('may have expired'));await pc.go('accounts');await pc.click('Replace GitHub key');await pc.fill({'i-key':'new-key'});await pc.save();ok('accepts a new key',await pc.see('New key saved'));gh.token='test-key';await pc.js(`store.newToken('test-key')`);
   // plan
-  await pc.go('plan');await pc.js(`document.querySelector('[data-act=moves]').click()`);await pc.fill({'i-acct':'x-acct-7','i-to':'x-acct-8','i-amount':'1000','i-want':'10'});await pc.save();ok('planned move says the price is reached',await pc.see('Your price of 10 EGP is reached'));
+  await pc.go('plan/goals');await pc.js(`document.querySelector('[data-act=moves]').click()`);await pc.fill({'i-acct':'x-acct-7','i-to':'x-acct-8','i-amount':'1000','i-want':'10'});await pc.save();ok('planned move says the price is reached',await pc.see('Your price of 10 EGP is reached'));
   await pc.js(`document.querySelector('[data-act=shares]').click()`);await pc.fill({'i-gold':'50','i-fx':'20','i-cash':'20'});await pc.click('Save');ok('shares must add up to 100',await pc.see('must add up to 100'));await pc.fill({'i-cash':'30'});await pc.save();ok('shows what is short',await pc.see('closes the gap'));
   await pc.click('Do it');await pc.fill({'i-toAmount':'56500'});await pc.save();ok('doing a move marks it done',await pc.see('Done on'));
   // undo
@@ -102,6 +78,4 @@ try{
   await pc.fill({'g-code':'blue river 42'});await pc.click('Open');await pc.see('Synced');
   if(shots){for(const v of['overview','invest','plan','accounts','activity','trace']){await pc.go(v);await wait(300);await pc.shot('pc-'+v);if(v!=='activity'){await ph.pull();await ph.go(v);await wait(300);await ph.shot('ph-'+v)}}}
   ok('no page errors',!errors.length,errors.join('\n'));
-}catch(e){bad++;console.log('FAIL',e.message)}
-finally{gh.close();try{ws?.send(JSON.stringify({id:1e6,method:'Browser.close'}))}catch{}await wait(700);edge.kill();await wait(300);try{fs.rmSync(prof,{recursive:true,force:true,maxRetries:5,retryDelay:200})}catch{}}
-console.log(bad?bad+' FAILED':'ALL OK');process.exit(bad?1:0);
+});

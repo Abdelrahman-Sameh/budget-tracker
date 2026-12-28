@@ -26,10 +26,12 @@ export function start(port=0,prices){
       return send(404,{});
     }
     const f=path.join(root,u.pathname==='/'?'index.html':u.pathname.slice(1));
+    // World prices stand still during a test, at the values in the prices file.
+    if(u.pathname.startsWith('/live/')){const v=prices&&JSON.parse(fs.readFileSync(prices)).v,now=new Date().toISOString();return!v?send(404,{}):send(200,u.pathname.includes('XAU')?{price:v.xau[0],updatedAt:now}:{date:now,rates:{EGP:v.usd[0],...Object.fromEntries(['eur','gbp','sar','aed'].map(k=>[k.toUpperCase(),v.usd[0]/v[k][0]]))}})}
     if(u.pathname==='/prices.json')return prices?send(200,fs.readFileSync(prices)):send(404,{});
     if(!f.startsWith(root)||!fs.existsSync(f)||fs.statSync(f).isDirectory())return send(404,'no','text/plain');
     const t={'.html':'text/html','.js':'text/javascript','.json':'application/json','.png':'image/png','.woff2':'font/woff2'}[path.extname(f)]||'text/plain';
-    let b=fs.readFileSync(f);if(/\.(html|js)$/.test(f))b=b.toString().replaceAll('https://api.github.com',f.endsWith('.html')?me:me+'/gh');
+    let b=fs.readFileSync(f);if(/\.(html|js)$/.test(f))b=b.toString().replaceAll('https://api.github.com',f.endsWith('.html')?me:me+'/gh').replace(/https:\/\/api\.(gold-api|fxratesapi)\.com/g,f.endsWith('.html')?me:me+'/live');
     send(200,b,t);
   });
   return new Promise(ok=>srv.listen(port,'127.0.0.1',()=>ok(Object.assign(s,{url:'http://localhost:'+srv.address().port+'/',close:()=>srv.close()}))));
