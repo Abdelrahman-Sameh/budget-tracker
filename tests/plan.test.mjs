@@ -1,5 +1,5 @@
 // Bills, forecasts, the what-if page and the colours, with made-up numbers. Every figure is worked out again here, day by day.
-// Run: node web/tests/plan.test.mjs PRICES.json [folder for screenshots]
+// Run: node tests/plan.test.mjs PRICES.json [folder for screenshots]
 import{lab,wait}from'./devices.mjs';
 const[,,pricesFile,shots]=process.argv;
 const pad=n=>String(n).padStart(2,'0'),ymd=d=>d.getFullYear()+'-'+pad(d.getMonth()+1)+'-'+pad(d.getDate()),day=(n,b=new Date())=>ymd(new Date(b.getFullYear(),b.getMonth(),b.getDate()+n)),T=day(0);
@@ -87,7 +87,7 @@ await lab(pricesFile,shots,async({device,ok,until,errors})=>{
   await pc.click('Buy gold every month');await put(3,'2000');G=await cells(pc,0,'Gold');let grams=10+50000/Q.b;for(let k=1;k<=12;k++)grams+=2000/(Q.b*.9**(k/12));ok('buying gold every month',near(G[2],grams*Q.g*.9,51),JSON.stringify([G,grams]));
   await pc.click('Sell gold');await put(4,'5');P=await cells(pc,0,'Egyptian pounds');ok('selling gold gives pounds',near(P[2],cashZ+12000-50000-24000+5*Q.g,51),JSON.stringify(P));
   await put(4,'abc');ok('a wrong amount is explained',await pc.see('Type an amount above zero'));
-  if(shots){await put(4,'5');await pc.shot('plan-whatif-light')}
+  await put(4,'5');await pc.shot('plan-whatif-light');
   await pc.click('Buy something');await put(5,'9000000');ok('warns when pounds run out',await pc.see('Your pounds would run out around '+new Date().toLocaleDateString('en-GB',{day:'numeric',month:'short',year:'numeric'})));
   await pc.js(`document.querySelectorAll('[data-act=simdel]')[5].click()`);ok('a change can be removed',await pc.js(`document.querySelectorAll('#s-list .change').length`)===5);
   const before=await pc.js(`store.list('tx'+new Date().getFullYear()).length`);await pc.click('[data-act=simsave]');await pc.see('Changes saved');await ph.pull();await ph.go('plan/whatif');

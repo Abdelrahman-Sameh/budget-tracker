@@ -1,5 +1,5 @@
 // Drives the real app in Edge as two separate devices against the pretend GitHub.
-// Run: node web/tests/app.test.mjs PRICES.json IMPORT.json [folder for screenshots]
+// Run: node tests/app.test.mjs PRICES.json IMPORT.json [folder for screenshots]
 import fs from'node:fs';import{lab,wait}from'./devices.mjs';
 const[,,pricesFile,importFile,shots]=process.argv;
 await lab(pricesFile,shots,async({device,gh,ok,until,errors})=>{

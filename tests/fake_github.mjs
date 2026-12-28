@@ -1,9 +1,9 @@
-// A pretend GitHub plus the app itself, for testing on this PC. Run: node web/tests/fake_github.mjs [port] [prices.json]
+// A pretend GitHub plus the app itself, for testing on this PC. Run: node tests/fake_github.mjs [port] [prices.json]
 import http from 'node:http';import fs from 'node:fs';import path from 'node:path';import crypto from 'node:crypto';
 const root=path.join(import.meta.dirname,'..');
 export const TOKEN='test-key';
 export function start(port=0,prices){
-  const s={files:{},blobs:{},priv:true,down:false,token:TOKEN,beforePut:null,puts:[],stale:null};
+  const s={files:{},blobs:{},priv:true,down:false,token:TOKEN,beforePut:null,puts:[],stale:null,site:null};
   const sha=b=>crypto.createHash('sha1').update('blob '+b.length+'\0').update(b).digest('hex');
   const listing=()=>Object.entries(s.files).map(([n,h])=>({name:n,sha:h,type:'file'}));
   const srv=http.createServer(async(q,r)=>{
@@ -25,6 +25,8 @@ export function start(port=0,prices){
       }
       return send(404,{});
     }
+    // A test can slow down, break or change the website's own files: site=path=>({wait,status,down,edit}).
+    const odd=s.site?.(u.pathname)||{};if(odd.wait)await new Promise(r=>setTimeout(r,odd.wait));if(odd.down)return q.socket.destroy();if(odd.status)return send(odd.status,'broken','text/plain');
     const f=path.join(root,u.pathname==='/'?'index.html':u.pathname.slice(1));
     // World prices stand still during a test, at the values in the prices file.
     if(u.pathname.startsWith('/live/')){const v=prices&&JSON.parse(fs.readFileSync(prices)).v,now=new Date().toISOString();return!v?send(404,{}):send(200,u.pathname.includes('XAU')?{price:v.xau[0],updatedAt:now}:{date:now,rates:{EGP:v.usd[0],...Object.fromEntries(['eur','gbp','sar','aed'].map(k=>[k.toUpperCase(),v.usd[0]/v[k][0]]))}})}
@@ -32,7 +34,7 @@ export function start(port=0,prices){
     if(!f.startsWith(root)||!fs.existsSync(f)||fs.statSync(f).isDirectory())return send(404,'no','text/plain');
     const t={'.html':'text/html','.js':'text/javascript','.json':'application/json','.png':'image/png','.woff2':'font/woff2'}[path.extname(f)]||'text/plain';
     let b=fs.readFileSync(f);if(/\.(html|js)$/.test(f))b=b.toString().replaceAll('https://api.github.com',f.endsWith('.html')?me:me+'/gh').replace(/https:\/\/api\.(gold-api|fxratesapi)\.com/g,f.endsWith('.html')?me:me+'/live');
-    send(200,b,t);
+    if(odd.edit)b=odd.edit(b.toString());send(200,b,t);
   });
   return new Promise(ok=>srv.listen(port,'127.0.0.1',()=>ok(Object.assign(s,{url:'http://localhost:'+srv.address().port+'/',close:()=>srv.close()}))));
 }
