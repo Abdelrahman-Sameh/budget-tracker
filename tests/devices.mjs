@@ -1,10 +1,10 @@
 // Starts Edge and a pretend GitHub, and gives each test its own separate devices.
 import{spawn}from'node:child_process';import fs from'node:fs';import os from'node:os';import path from'node:path';import{start}from'./fake_github.mjs';
 export const wait=ms=>new Promise(r=>setTimeout(r,ms));
-export async function lab(pricesFile,shots,test){
+export async function lab(pricesFile,shots,test,bare=false){
 const prof=fs.mkdtempSync(path.join(os.tmpdir(),'bt-'));
 const edge=spawn('C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe',['--headless=new','--remote-debugging-port=0','--user-data-dir='+prof,'--no-first-run','about:blank'],{stdio:'ignore'});
-const pageErrors=[];const gh=await start(0,pricesFile);let bad=0,ws;
+const pageErrors=[];const gh=await start(0,pricesFile);gh.bare=bare;let bad=0,ws;
 const ok=(n,c,x='')=>{if(!c)bad++;console.log(c?'ok  ':'FAIL',n,c?'':x)};
 const until=async(f,n,ms=8000)=>{const e=Date.now()+ms;for(;;){let v;try{v=await f()}catch{}if(v)return v;if(Date.now()>e)throw Error('timeout: '+n);await wait(80)}};
 try{

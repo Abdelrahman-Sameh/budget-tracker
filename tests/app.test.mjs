@@ -18,9 +18,9 @@ await lab(pricesFile,shots,async({device,gh,ok,until,errors})=>{
   const P=JSON.parse(fs.readFileSync(pricesFile)).v,num=s=>Number(s.replace(/[^\d.-]/g,''));
   const total=d=>d.js(`document.querySelector('.worth').textContent`).then(num);
   await wait(1200);
-  const q=await pc.js(`({g:prices.quote('G24').price,e:prices.quote('EUR').price,all:prices.quote('G24').all.map(x=>x.p),b:prices.buy('G24')})`);
+  const q=await pc.js(`({g:prices.quote('G24').price,e:prices.quote('EUR').price,all:prices.quote('G24').all.map(x=>x.p),b:prices.top('G24').p})`);
   ok('gold uses the lowest source',q.g===Math.min(...q.all)&&q.all.length===2,JSON.stringify(q));
-  const E=await pc.js(`({all:prices.quote('EUR').all,b:prices.buy('EUR')})`);
+  const E=await pc.js(`({all:prices.quote('EUR').all,b:prices.top('EUR').p})`);
   ok('euro is the lowest of the live world rate and the banks, minus 1',E.all.length===2&&E.all[0].s==='World rate, live'&&E.all[1].p===P.bankEur[0]&&Math.abs(q.e-(Math.min(...E.all.map(x=>x.p))-1))<1e-9,JSON.stringify([q.e,E]));
   ok('buying a euro costs what banks charge or more',E.b>=P.bankSellEur[0],E.b);
   const R=JSON.parse(imp).records,held={EGP:0,EUR:0,G24:0};for(const[k,v]of Object.entries(R))if(k.startsWith('tx'))for(const t of v)held[R.accounts.find(x=>x._id===t.acct).unit]+=t.amount; // the import file must hold opening entries only

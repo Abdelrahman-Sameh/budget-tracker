@@ -3,7 +3,7 @@ import http from 'node:http';import fs from 'node:fs';import path from 'node:pat
 const root=path.join(import.meta.dirname,'..');
 export const TOKEN='test-key';
 export function start(port=0,prices){
-  const s={files:{},blobs:{},priv:true,down:false,token:TOKEN,beforePut:null,puts:[],stale:null,site:null};
+  const s={files:{},blobs:{},priv:true,down:false,token:TOKEN,beforePut:null,puts:[],stale:null,site:null,bare:false};
   const sha=b=>crypto.createHash('sha1').update('blob '+b.length+'\0').update(b).digest('hex');
   const listing=()=>Object.entries(s.files).map(([n,h])=>({name:n,sha:h,type:'file'}));
   const srv=http.createServer(async(q,r)=>{
@@ -33,9 +33,11 @@ export function start(port=0,prices){
     if(u.pathname==='/prices.json')return prices?send(200,fs.readFileSync(prices)):send(404,{});
     if(!f.startsWith(root)||!fs.existsSync(f)||fs.statSync(f).isDirectory())return send(404,'no','text/plain');
     const t={'.html':'text/html','.js':'text/javascript','.json':'application/json','.png':'image/png','.woff2':'font/woff2'}[path.extname(f)]||'text/plain';
-    let b=fs.readFileSync(f);if(/\.(html|js)$/.test(f))b=b.toString().replaceAll('https://api.github.com',f.endsWith('.html')?me:me+'/gh').replace(/https:\/\/api\.(gold-api|fxratesapi)\.com/g,f.endsWith('.html')?me:me+'/live');
+    // bare: the app's code without its outer { }, so a test can call its functions.
+    let b=fs.readFileSync(f);if(s.bare&&u.pathname==='/app.js')b=Buffer.from(b.toString().trim().slice(1,-1));if(/\.(html|js)$/.test(f))b=b.toString().replaceAll('https://api.github.com',f.endsWith('.html')?me:me+'/gh').replace(/https:\/\/api\.(gold-api|fxratesapi)\.com/g,f.endsWith('.html')?me:me+'/live');
     if(odd.edit)b=odd.edit(b.toString());send(200,b,t);
   });
-  return new Promise(ok=>srv.listen(port,'127.0.0.1',()=>ok(Object.assign(s,{url:'http://localhost:'+srv.address().port+'/',close:()=>srv.close()}))));
+  // Browsers refuse some port numbers up to 10080, so a random port is drawn again until it is above them.
+  return new Promise(ok=>{const go=()=>srv.listen(port,'127.0.0.1',()=>!port&&srv.address().port<10081?srv.close(go):ok(Object.assign(s,{url:'http://localhost:'+srv.address().port+'/',close:()=>srv.close()})));go()});
 }
 if(process.argv[1]===import.meta.filename){const s=await start(+(process.argv[2]||8790),process.argv[3]);console.log(s.url,'repository me/data, key',TOKEN)}

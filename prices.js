@@ -10,6 +10,8 @@ const younger=(a,b)=>!a?b:!b?a:a[1]>=b[1]?a:b;
 const v=k=>good(file?.v?.[k]);
 const direct=u=>fx&&good([fx.rates.EGP/(u==='USD'?1:fx.rates[u]),fx.date,'World rate, live']);
 const usd=()=>{const l=direct('USD');if(l&&Date.now()-new Date(l[1])<864e5)return l;const s=spare&&good([spare.rates.EGP,new Date(spare.time_last_update_unix*1000).toISOString(),'ExchangeRate-API, once a day']),f=v('usd');return f&&Date.now()-new Date(file.at)<864e5?f:younger(f,s)};
+// An answer more than four days old is not a price of today (four days covers long weekends).
+const fresh=x=>Date.now()-new Date(x.t)<4*864e5;
 function sources(u){
   const d=usd(),out=[];
   if(u==='G24'){const g=younger(gold,v('xau'));if(g&&d)out.push({k:'world',p:g[0]*d[0]/OUNCE,t:g[1],s:g[2]});const e=v('edBuy');if(e)out.push({k:'edahab',p:e[0],t:e[1],s:'eDahab, what shops pay'})}
@@ -19,9 +21,10 @@ function sources(u){
     if(w)out.push({k:'world',p:w[0],t:w[1],s:w[2]});
     const e=v({EUR:'bankEur',USD:'bankUsd'}[u]);if(e)out.push({k:'bank',p:e[0],t:e[1],s:'What banks pay, '+e[2]});
   }
-  // An answer more than four days old is not a price of today (four days covers long weekends).
-  return out.filter(x=>Date.now()-new Date(x.t)<4*864e5);
+  return out.filter(fresh);
 }
+// What shops and banks charge, beside what they pay.
+const ASK={G24:['edSell'],EUR:['bankSellEur','edEur'],USD:['bankSellUsd','edUsd']};
 window.prices={
   deduct:u=>DEDUCT[u]||0,
   // rule: {mode:'live'|'edahab'|'bank'|'manual', deduct}. Returns the price to value things at, always the lowest unless told otherwise.
@@ -31,8 +34,8 @@ window.prices={
     const pick=['edahab','bank'].includes(rule.mode)&&all.find(x=>x.k!=='world')||all.reduce((a,b)=>b.p<a.p?b:a);
     return{price:pick.p-cut,raw:pick.p,cut,source:pick.s,time:pick.t,all,wide};
   },
-  // What buying one unit costs: the highest price known, because shops and banks sell above the price they pay.
-  buy(u){const all=sources(u),ask=({G24:['edSell'],EUR:['bankSellEur','edEur'],USD:['bankSellUsd','edUsd']}[u]||[]).map(k=>v(k)?.[0]||0);return all.length?Math.max(...all.map(x=>x.p),...ask):null},
+  // The highest announced price, without workmanship: what buying one unit costs, and the price used for zakat. Null when nothing answered.
+  top(u){const all=sources(u);return all.length?[...all,...(ASK[u]||[]).map(v).filter(Boolean).map(q=>({p:q[0],t:q[1],s:q[2]})).filter(fresh)].reduce((a,b)=>b.p>a.p?b:a):null},
   // What gold shops or banks in Egypt pay for one unit, or null when it isn't known.
   egypt:u=>sources(u).find(x=>x.k!=='world')||null,
   jobPage:site?'https://github.com/'+site+'/'+page+'/actions/workflows/prices.yml':null,

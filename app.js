@@ -54,7 +54,7 @@ function liveQuote(u){
   const q=prices.quote(u,x);return!q||q.price<=0||q.wide&&priceRec(u,today())?null:q;
 }
 // What one unit costs to buy: above the price used for valuing.
-const buyPrice=u=>{if(u==='EGP')return 1;const g=isGold(u),b=prices.buy(g?'G24':u);return b?g?b*Number(u.slice(1))/24:b+prices.deduct(u):price(u,today())};
+const buyPrice=u=>{if(u==='EGP')return 1;const g=isGold(u),b=prices.top(g?'G24':u)?.p;return b?g?b*Number(u.slice(1))/24:b+prices.deduct(u):price(u,today())};
 // Price of one unit in EGP on a date: the latest price on or before it, else the earliest known.
 function priceRec(unit,date){
   const u=isGold(unit)?'G24':unit;
@@ -126,7 +126,7 @@ const isBill=t=>t._id.startsWith('r-');
 const recEgp=r=>r.amount*(price(unitOf(r.acct)||'EGP',today())??0);
 const recur=(type,every)=>live(S.recur).filter(x=>x.type===type&&(!every||x.every===every)).sort((a,b)=>recEgp(b)-recEgp(a));
 const yearly=type=>recur(type).reduce((n,x)=>n+recEgp(x)*EVERY[x.every][2],0);
-const costs=()=>txs().filter(t=>t.type==='expense').map(t=>({date:t.date,v:inEgp(t),cat:t.cat||'',k:isBill(t)?'bill':'ever'}));
+const costs=()=>txs().filter(t=>t.type==='expense').map(t=>({date:t.date,v:inEgp(t),cat:t.cat||'',k:isBill(t)||isZakat(t)?'bill':'ever'})); // zakat comes once a year, so it says nothing about everyday spending
 function between(list,a,b){const o={bill:0,ever:0};for(const x of list)if(x.date>=a&&x.date<=b)o[x.k]+=x.v;return{...o,total:o.bill+o.ever}}
 // Spending outside bills, per day, over the last 90 days. Not guessed before there are 14 days of entries.
 function everyday(list=costs()){
@@ -195,6 +195,58 @@ function pace(list){
 }
 
 /* ---------- storage: each record carries its own change log, written in the same save ---------- */
+/* ---------- zakat ---------- */
+// The rules of Dar al-Ifta al-Misriyyah (RULES, below): savings worth 85 g of 21K gold or more, kept for one Hijri year, owe a fortieth of all of it.
+const NISAB=85,PART=40,HM=[['Muharram','محرم'],['Safar','صفر'],['Rabi I','ربيع الأول'],['Rabi II','ربيع الآخر'],['Jumada I','جمادى الأولى'],['Jumada II','جمادى الآخرة'],['Rajab','رجب'],['Shaban','شعبان'],['Ramadan','رمضان'],['Shawwal','شوال'],['Dhu al-Qida','ذو القعدة'],['Dhu al-Hijja','ذو الحجة']];
+const HF=new Intl.DateTimeFormat('en-u-ca-islamic-umalqura-nu-latn',{day:'numeric',month:'numeric',year:'numeric'});
+const hijri=date=>{const p={};for(const x of HF.formatToParts(parseD(date)))p[x.type]=parseInt(x.value);return{y:p.year,m:p.month,d:p.day}};
+const showH=h=>h.d+' '+HM[h.m-1][0]+(h.y?' '+h.y:'');
+// The normal date of a Hijri date. In a month without a day 30, its last day.
+function hijriDate(y,m,d){
+  const t=today(),n=hijri(t),near=plusDays(t,Math.round(((y-n.y)*12+m-n.m)*29.5306+d-n.d));
+  for(let i=-4;i<=4;i++){const x=plusDays(near,i),h=hijri(x);if(h.y===y&&h.m===m&&h.d===d)return x}
+  return hijriDate(y,m,d-1);
+}
+const zk=()=>byId('plan','zakat')||{};
+// Net worth uses the lowest price; here that would make the zakat too small, so the highest announced price is used and nothing is taken off.
+function zakatPrice(u){if(u==='EGP')return 1;const g=isGold(u),k=g?Number(u.slice(1))/24:1,x=prices.top(g?'G24':u);if(x)return x.p*k;const p=price(u,today());return p===null?null:p+prices.deduct(u)}
+// What is counted on a day. A debt account is taken off only when you say it is due. gram: another price for one gram of 21K gold.
+function zakatOf(date=today(),gram=zakatPrice('G21')){
+  const z=zk(),debt=z.debt||0,need=z.need||0,at=u=>isGold(u)&&gram?gram*Number(u.slice(1))/21:zakatPrice(u);
+  const rows=live(S.accounts).map(a=>({a,b:balance(a,date),p:at(a.unit)})).filter(r=>r.b).map(r=>({...r,v:r.b*(r.p??0),on:r.b>0?!(z.out||[]).includes(r.a._id):(z.debts||[]).includes(r.a._id)}));
+  const total=Math.max(0,rows.reduce((n,r)=>n+(r.on?r.v:0),0)-debt-need),min=gram?NISAB*gram:null;
+  // Rounded up to a whole pound, so it is never short.
+  return{rows,debt,need,gram,total,min,ok:min!==null&&rows.every(r=>!r.on||r.p!==null),due:min!==null&&total>=min?Math.ceil(round(total/PART,2)):0};
+}
+const zakatName=s=>/zakat|زكا[ةه]/i.test(s)&&!/fitr|فطر/i.test(s); // zakat al-fitr is something else
+const isZakat=t=>t.type==='expense'&&!!t.cat&&zakatName(cname(t.cat));
+// The last zakat day up to a date, as its Hijri year.
+const zakatYear=date=>{const z=zk(),y=hijri(date).y;return hijriDate(y,z.hmonth,z.hday)<=date?y:y-1};
+// A payment belongs to the year named in its note ("Zakat 1448"), else to the last zakat day before it.
+const zakatPaid=y=>txs().filter(t=>isZakat(t)&&(Number(/zakat\s*(1[45]\d\d)\b/i.exec(t.note||'')?.[1])||zakatYear(t.date))===y).reduce((n,t)=>n+inEgp(t),0);
+// The years known here: worked out and saved, or passed and still open. last: the zakat day before today, known only if the entries go back that far.
+function zakatYears(){
+  const z=zk(),from=z.start||'';if(!z.hday)return null; // from: when the savings first reached the minimum; the first zakat is due a Hijri year later
+  const day=y=>hijriDate(y,z.hmonth,z.hday),first=live(S.accounts).map(a=>a.openDate).sort()[0]||today(),y=zakatYear(today()),list=[];
+  const saved=k=>{const x=byId('plan','zakat-'+k);return x&&!x.deleted?x:null};
+  const one=k=>{const x=saved(k),d=x?.date||day(k),due=x?x.due:zakatOf(d<first?first:d).due,paid=zakatPaid(k);return{y:k,date:d,x,due,paid,left:Math.max(0,due-Math.round(paid))}};
+  for(let k=y;k>y-60&&(day(k)>=first||S.plan.some(x=>/^zakat-/.test(x._id)&&!x.deleted&&x.y<=k));k--)if(saved(k)||day(k)>=first&&day(k)>from)list.push(one(k));
+  return{list,last:{y,date:day(y),known:day(y)>=first||day(y)<=from||!!saved(y)},next:{y:y+1,date:day(y+1),paid:zakatPaid(y+1)},first,from};
+}
+// The last day between two dates on which the counted savings were below the minimum, by the prices saved for each day. Null when there was none.
+function zakatDip(from,to){
+  const z=zk(),as=live(S.accounts).filter(a=>!(z.out||[]).includes(a._id)&&(a.opening>=0||(z.debts||[]).includes(a._id))),ts=txs().filter(t=>t.date<=to).sort((a,b)=>a.date.localeCompare(b.date)),q={},ps={};
+  const key=u=>isGold(u)?'G24':u;for(const u of new Set(['G24',...as.map(a=>key(a.unit))]))ps[u]=live(S.prices).filter(p=>p.unit===u).sort((x,y)=>(x.date+x.at).localeCompare(y.date+y.at));
+  let i=0,last=null;
+  for(let d=from;d<=to;d=plusDays(d,1)){
+    for(;i<ts.length&&ts[i].date<=d;i++)for(const a of as)q[a._id]=(q[a._id]||0)+effect(ts[i],a._id);
+    const at=u=>{if(u==='EGP')return 1;const l=ps[key(u)];while(l.length>1&&l[1].date<=d)l.shift();return(l[0]?.price||0)*(isGold(u)?Number(u.slice(1))/24:1)};
+    const total=as.reduce((n,a)=>n+((a.openDate<=d?a.opening:0)+(q[a._id]||0))*at(a.unit),0)-(z.debt||0)-(z.need||0);
+    if(ps.G24.length&&total<NISAB*at('G21'))last=d;
+  }
+  return last;
+}
+
 const same=(a,b)=>JSON.stringify(a??null)===JSON.stringify(b??null);
 async function saveMany(col,patches,act,why){
   if(!ready)throw Error('Still syncing. Try again in a moment.');
@@ -325,6 +377,17 @@ const F={
   save:async(v,id)=>{const n=k=>v[k].trim()?num(v[k]):null,g=['gold','fx','cash'].map(n),m=n('months');need(m===null||m>=0,'Months must be a number.');
    if(g.some(x=>x!==null))need(g.every(x=>x===null||x>=0)&&round(g.reduce((s,x)=>s+(x||0),0),2)===100,'The three shares must add up to 100.');
    return[await save('plan','main',{gold:g[0],fx:g[1],cash:g[2],months:m})]}},
+ zakat:{title:()=>'Your zakat day',init:x=>({...x,hday:String(x?.hday||''),hmonth:String(x?.hmonth||''),from:x?.start||'',debt:x?.debt?String(x.debt):'',need:x?.need?String(x.need):''}),
+  fields:()=>[{n:'hday',l:'Hijri day you pay every year',o:opts(Array.from({length:30},(_,i)=>[String(i+1),String(i+1)]),'Choose'),when:v=>!v.from,hint:()=>'today is '+showH(hijri(today()))},{n:'hmonth',l:'Hijri month',o:opts(HM.map(([e,a],i)=>[String(i+1),e+' '+a]),'Choose'),when:v=>!v.from},
+   {n:'from',l:'Or the normal date your savings first reached the minimum, if you never had a zakat day',t:'date',hint:v=>/^\d{4}-\d\d-\d\d$/.test(v.from)?showH(hijri(v.from)):''},
+   {n:'debt',l:'Debts you must pay now, in EGP (optional)',num:1},{n:'need',l:'Saved for a basic need, such as a family home or marriage, in EGP (optional)',num:1}],
+  save:async v=>{const h=v.from?hijri(v.from):{d:Number(v.hday),m:Number(v.hmonth)},n=(k,l)=>{const x=v[k].trim()?num(v[k]):0;need(x>=0,l+' must be a number.');return x};need(h.d&&h.m,'Choose the day and the month, or enter the normal date.');need(!v.from||v.from<=today(),'That date is still to come.');
+   return[await save('plan','zakat',{hday:h.d,hmonth:h.m,start:v.from||null,debt:n('debt','Debts'),need:n('need','The amount saved for a need')})]}},
+ zyear:{title:v=>'Zakat for '+v.y,at:'gram',init:x=>({...x,gram:String(round(zakatPrice('G21')||0,2)||'')}),
+  fields:()=>[{n:'gram',l:'Announced price of one gram of 21K gold, without workmanship, in EGP',num:1}],
+  preview:v=>{const g=num(v.gram);if(!(g>0))return'Type the price of a gram to work it out.';const x=zakatOf(v.date,g);return`Counted on ${showD(v.date)}: <b>${egp(x.total)}</b><br>Minimum: ${egp(x.min)}<br>${x.due?`Zakat: <b>${egp(x.due)}</b>`:'Below the minimum, so nothing is due.'}`},
+  save:async(v,id,init)=>{const g=pos(v.gram,'The price'),x=zakatOf(init.date,g);need(x.ok,'A price is missing. Add it in Accounts first.');
+   return[await save('plan','zakat-'+init.y,{y:init.y,date:init.date,gram:g,total:Math.round(x.total),min:Math.round(x.min),due:x.due,deleted:false})]}},
  newkey:{title:()=>'Paste a new GitHub key',init:()=>({}),fields:()=>[{n:'key',l:'GitHub key',t:'password'}],save:async v=>{await store.newToken(v.key);toast('New key saved on this device');return[]}},
  goals:{title:v=>v._edit?'Edit goal':'Add goal',del:1,init:r=>r||{acct:''},
   fields:()=>[{n:'name',l:'Name'},{n:'target',l:'Target in EGP',num:1},{n:'acct',l:'Measured by',o:opts(acctOpts(),'Total net worth')},{n:'by',l:'Target date (optional)',t:'date'}],
@@ -336,7 +399,7 @@ const remember=(k,v)=>{try{localStorage.setItem('bt-'+k,v)}catch{}};
 hid=recall('hide')==='1';
 const label=(f,v)=>typeof f.l==='function'?f.l(v):f.l;
 function openForm(kind,rec){
-  const d=F[kind],edit=!!rec&&!['count','trade'].includes(kind)&&!(kind==='prices'&&!rec.price);
+  const d=F[kind],edit=!!rec&&!['count','trade','zyear'].includes(kind)&&!(kind==='prices'&&!rec.price);
   const init=JSON.parse(JSON.stringify(d.init(rec)||{}));if(edit)init._edit=true;
   form={kind,id:edit?rec._id:uid(),edit,init,rec:edit?structuredClone(rec):null};
   const field=f=>{const x=init[f.n]??'',a=`id="i-${f.n}" name="${f.n}" ${f.off?'disabled':''}`;
@@ -345,7 +408,7 @@ function openForm(kind,rec){
     if(f.pick)return`<div class="pick-field" data-f="${f.n}" role="group" aria-labelledby="l-${f.n}"><span class="lab ${f.pick==='tabs'?'quiet':''}" id="l-${f.n}"></span>${e}<div class="${f.pick}">${f.o.filter(([k])=>k).map(([k,l])=>`<button type="button" data-act="pick" data-f="${f.n}" data-id="${esc(k)}">${f.pick==='tiles'?icon(l,f.n==='catI')+`<span>${esc(l)}</span>`:esc(l)}</button>`).join('')}</div></div>`;
     return`<label data-f="${f.n}" class="${f.half?'half':''}"><span class="lab"></span>${e}</label>`};
   $('form').className=d.quick?'quick-form':'';
-  $('form').innerHTML=`<h2 id="dlg-t">${esc(d.title(init))}</h2>`+d.fields(init).map(f=>field(f)+(d.preview&&f.n==='toAmount'?'<p id="pre" class="pre" role="status"></p>':'')).join('')
+  $('form').innerHTML=`<h2 id="dlg-t">${esc(d.title(init))}</h2>`+d.fields(init).map(f=>field(f)+(d.preview&&f.n===(d.at||'toAmount')?'<p id="pre" class="pre" role="status"></p>':'')).join('')
     +(d.quick?`<datalist id="payees">${[...new Set(newest(txs()).map(t=>t.payee).filter(Boolean))].slice(0,60).map(p=>`<option value="${esc(p)}">`).join('')}</datalist>`:'')
     +`<p id="err" role="alert"></p><div class="row acts"><button class="go" type="submit">Save</button><button type="button" data-act="close">Cancel</button></div>${edit&&d.del?'<button type="button" class="link bad del" data-act="del">Delete</button>':''}`;
   sync();if(!$('dlg').open)$('dlg').showModal();
@@ -517,7 +580,7 @@ const V={
   const s=prices.status();if(s.published&&Date.now()-new Date(s.published)>36e5*6)notes.push([`Egyptian bank and gold shop prices were last collected ${tm(s.published)}. The price job on GitHub may have stopped.`]);
   live(S.moves).filter(x=>!x.done).forEach(x=>{const k=moveState(x);if(k.ready&&(x.want||x.by))notes.push([k.name+': '+k.text,'domove','Do it',x._id])});
   const first=live(S.accounts).map(a=>a.openDate).sort()[0]?.slice(0,7)||m,ms=[];for(let i=11;i>=0;i--){const k=addMonth(m,-i);if(k>=first)ms.push(k)}
-  const due=dueList(),cats=Object.entries(sp.by).sort((a,b)=>b[1]-a[1]);
+  const due=dueList(),zd=zakatDue(),cats=Object.entries(sp.by).sort((a,b)=>b[1]-a[1]);
   const base=monthEnd(addMonth(m,-1)),was=live(S.accounts).every(a=>a.openDate<=base)?worth(base):null,move=was&&!was.missing.length&&!w.missing.length?w.total-was.total:null;
   const card=(n,h)=>`<div class="card" style="order:${n}">${h}</div>`,latest=newest(txs()).filter(t=>t.date<=today()).slice(0,6);
   return`<p class="soft">Net worth, at cautious prices</p><p class="big worth">${egp(w.total)}</p>${move!==null&&Math.abs(move)>=1?`<p><b class="${move>0?'up':''}">${signed(move)}</b> since ${showD(base).slice(0,-5)}</p>`:''}${eg?`<p class="soft egypt">At what Egyptian gold shops and banks pay: <b>${egp(eg.total)}</b> (${tm(eg.time)})</p>`:''}
@@ -529,7 +592,7 @@ const V={
   ${cats.length?`<ul class="list entries" style="margin-top:14px">${cats.map(([id,v])=>`<li><button class="entry" data-act="cat" data-id="${esc(id)}">${icon(id?cname(id):'')}<span class="main">${esc(cname(id))}<span class="bar"><i class="${tint(id?cname(id):'')||'" style="'};width:${v/cats[0][1]*100}%"></i></span></span><span class="amt">${egp(v)}</span></button></li>`).join('')}</ul>`:'<p style="margin-top:6px">No spending recorded yet this month. Press Expense to add the first.</p>'}`)}
   ${live(S.recur).length?card(4,aheadShort()):''}
   ${card(5,`<div class="head"><h2>Net worth by month</h2></div>${chart(ms.map(k=>{const e=k===m?today():monthEnd(k),x=worth(e);return[showM(k),[['gold',x.gold],['fx',x.fx],['cash',x.cash]],x.total]}))}${keys(MONEY)}`)}</div>
-  <div class="col">${card(2,`<div class="head"><h2>Due in the next 7 days</h2></div>${due.length?`<ul class="list">${due.map(dueRow).join('')}</ul>`:'<p>Nothing due.</p>'}`)}
+  <div class="col">${card(2,`<div class="head"><h2>Due in the next 7 days</h2></div>${due.length||zd?`<ul class="list">${zd}${due.map(dueRow).join('')}</ul>`:'<p>Nothing due.</p>'}`)}
   ${card(3,`<div class="head"><h2>Latest entries</h2><a href="#activity">See all</a></div>${days(latest,txs())||'<p>No entries yet.</p>'}`)}
   ${!cl.length?'':card(6,`<div class="head"><h2>Spending by month</h2></div>${chart([5,4,3,2,1,0].map(i=>{const k=addMonth(m,-i),x=between(cl,k+'-01',monthEnd(k));return[showM(k),[['bill',x.bill],['ever',x.ever]],x.total]}))}${keys(SPEND)}`)}</div></div>`},
  invest(){
@@ -543,7 +606,7 @@ const V={
   ${sells.length?`<div class="head"><h2>Sales</h2></div><ul class="list">${sells.map(t=>`<li><div class="main">${esc(qty(t.amount,unitOf(t.acct)))}<div class="small">${showD(t.date)}. Sold at ${nf(t.toAmount/t.amount)} EGP each.${t.note?' '+esc(t.note):''}</div></div><div class="amt">${egp(t.toAmount)}</div>${btn('edit-tx','Edit',t._id,'link')}</li>`).join('')}</ul>`:''}
   ${trendCharts()}`},
  plan(){
-  return`<div class="tabs" role="navigation" aria-label="Plan">${[['bills','Bills'],['whatif','What if'],['limits','Limits'],['goals','Goals']].map(([k,l])=>`<a href="#plan/${k}" ${planTab===k?'aria-current="page"':''}>${l}</a>`).join('')}</div>`+P[planTab]()},
+  return`<div class="tabs" role="navigation" aria-label="Plan">${[['bills','Bills'],['whatif','What if'],['limits','Limits'],['goals','Goals'],['zakat','Zakat']].map(([k,l])=>`<a href="#plan/${k}" ${planTab===k?'aria-current="page"':''}>${l}</a>`).join('')}</div>`+P[planTab]()},
  accounts(){
   return`<div class="head"><h2>Accounts</h2>${btn('accounts','Add account')}</div><ul class="list">${live(S.accounts).map(a=>{const b=balance(a),p=price(a.unit,today());return`<li>${acctIcon(a)}<div class="main">${esc(a.name)}<div class="small">${esc(qty(b,a.unit))}${a.unit!=='EGP'&&p!==null?' at '+nf(p,3)+' EGP':''}${a.note?' · '+esc(a.note):''}</div></div><div class="end"><div class="amt">${p===null?'No price':egp(b*p)}</div><div class="row">${btn('count','Match balance',a._id,'link')}${btn('edit-accounts','Edit',a._id,'link')}</div></div></li>`}).join('')||'<li>No accounts yet.</li>'}</ul>
   ${livePanel()}<div class="head"><h2>Price history</h2>${btn('price','Add a price')}</div><p class="soft">Past months keep the price that applied then.</p><ul class="list" style="margin-top:12px">${live(S.prices).sort((a,b)=>(b.date+b.at).localeCompare(a.date+a.at)).slice(0,12).map(p=>`<li><div class="main">${esc(UNITS[p.unit]||p.unit)}<div class="small">${showD(p.date)}${p.source?', '+esc(p.source):''}</div></div><div class="amt">${nf(p.price)} EGP</div>${p.auto?'':btn('edit-prices','Edit',p._id,'link')}</li>`).join('')||'<li>No prices saved yet.</li>'}</ul>
@@ -603,6 +666,51 @@ const P={
   <label class="row" style="margin-top:14px">Look ahead <select id="s-ahead" style="width:auto">${[[3,'3 months'],[6,'6 months'],[12,'1 year'],[24,'2 years'],[36,'3 years'],[60,'5 years']].map(([n,l])=>`<option value="${n}" ${sim.ahead===n?'selected':''}>${l}</option>`).join('')}</select></label></div>
   <div class="card" id="s-out"></div>`}
 };
+P.zakat=()=>{
+  const x=zakatOf(),ys=zakatYears(),z=zk(),t=today(),cur=ys?.list[0]?.y===ys?.last.y?ys?.list[0]:null,open=cur&&!cur.x,owe=cur?.x&&cur.left>0?cur:null,o=open?zakatOf(cur.date):x;
+  const long=d=>parseD(d).toLocaleDateString('en-GB',{weekday:'long',day:'numeric',month:'long',year:'numeric'}),n=ys?daysTo(t,ys.next.date):0,late=d=>[d,ys.first,ys.from].sort()[2];
+  const dip=ys&&(open?zakatDip(late(hijriDate(cur.y-1,z.hmonth,z.hday)),cur.date):zakatDip(late(ys.last.date),t)),gold=prices.top('G24'),notes=[];
+  if(!x.ok)notes.push('A price is missing, so zakat cannot be worked out. Add it in Accounts.');
+  if(dip)notes.push(`By your entries, your savings were below the minimum on ${showD(dip)}. The year then starts again on the day they reach it, so check your zakat day.`);
+  if(x.ok&&Math.abs(o.total/o.min-1)<.1)notes.push('Your savings are close to the minimum. Check the price of gold on your zakat day.');
+  if(x.ok&&['G24',...x.rows.filter(r=>r.on).map(r=>r.a.unit)].some(u=>u!=='EGP'&&!prices.top(isGold(u)?'G24':u)))notes.push('No price source answered, so the last saved price is used. It is the cautious one and may be too low for zakat, so check it before you save.');
+  if(prices.quote('G24')?.wide)notes.push('The sources for the gold price differ by more than 5%. Check it before you save.');
+  const top=owe?['Left to pay for '+owe.y,owe.left]:open?[`Zakat for ${cur.y}, due since ${showD(cur.date)}`,cur.due]:['Zakat, if it were due today',x.due];
+  const row=r=>`<li>${acctIcon(r.a)}<div class="main">${esc(r.a.name)}<div class="small">${esc(qty(r.b,r.a.unit))}${r.a.unit!=='EGP'&&r.p!==null?' at '+nf(r.p)+' EGP':''}${r.b<0&&!r.on?'. Take it off only if it must be paid now.':''}</div></div><div class="end"><div class="amt ${r.on?'':'small'}">${r.on?egp(r.v):r.b<0?'Not taken off':'Not counted'}</div>${btn(r.b<0?'zdebt':'zout',r.b<0?(r.on?'Do not take off':'Take off'):r.on?'Leave out':'Count it',r.a._id,'link')}</div></li>`;
+  const year=k=>`<li class="wrapm"><div class="main">${k.y}<div class="small">${k.x?`${showD(k.date)}. ${egp(k.x.total)} counted, 21K gold at ${nf(k.x.gram)} EGP a gram.`:'Due since '+showD(k.date)+', not saved yet.'}</div>${k.x&&k.due?`<div class="bar"><i class="save" style="width:${Math.min(100,k.paid/k.due*100)}%"></i></div><div class="small">${egp(k.paid)} paid${k.left?', '+egp(k.left)+' left':''}</div>`:''}</div><div class="amt">${k.due?egp(k.due):'Nothing due'}</div><div class="row">${k.x&&k.left&&k!==owe?btn('zpay','Record a payment',k.y):''}${btn('zyear',k.x?'Work it out again':'Work it out',k.y,k.x?'link':'')}</div></li>`,list=ys?ys.list.filter(k=>!(open&&k===cur)):[];
+  return`<div class="cols"><div><div class="head"><h2>Zakat al-mal <span lang="ar" dir="rtl">زكاة المال</span></h2>${btn('zakat',ys?'Change':'Choose your zakat day','',ys?'':'go')}</div>
+  <p class="soft">${top[0]}</p><p class="big worth">${x.ok?egp(top[1]):'No price'}</p>${x.ok&&!owe?`<p>${o.total>=o.min?'2.5% of '+egp(o.total):'Your savings are below the minimum, so nothing is due.'}</p>`:''}
+  ${open?`<div class="row" style="margin-top:12px">${btn('zyear','Save this amount',cur.y,'go')}</div>`:owe?`<div class="row" style="margin-top:12px">${btn('zpay','Record a payment',owe.y,'go')}</div>`:''}
+  ${notes.map(m=>`<div class="note"><span>${m}</span></div>`).join('')}
+  <p style="margin-top:14px">${ys?`Your zakat day is <b>${showH({d:z.hday,m:z.hmonth})}</b>. The next one is ${long(ys.next.date)}, in ${n} ${n===1?'day':'days'}.`:'Zakat is due once every Hijri year, on the day your savings first reached the minimum. Choose that day and the app reminds you.'} Today is ${showH(hijri(t))}.${ys?.next.paid?` You already paid ${egp(ys.next.paid)} for ${ys.next.y}.`:''}</p>${ys&&!open&&!owe?btn('zpay','Pay early for '+ys.next.y,ys.next.y,'link'):''}
+  ${ys&&!ys.last.known?`<p class="soft" style="margin-top:10px">Your last zakat day was ${showD(ys.last.date)}, before your entries here begin. If you have not paid that zakat yet, it is still owed. ${btn('zyear','Work it out',ys.last.y,'link')}</p>`:''}
+  ${list.length?`<div class="head"><h2>Year by year</h2></div><ul class="list">${list.map(year).join('')}</ul>`:''}</div>
+  <div><div class="head"><h2>${owe?'If it were due today':'How it is worked out'}</h2></div><ul class="list">${o.rows.map(row).join('')||'<li>No savings yet.</li>'}</ul>
+  <table style="margin-top:10px"><tbody>${o.debt?line('Debts due now',['−'+whole(o.debt)]):''}${o.need?line('Saved for a basic need',['−'+whole(o.need)]):''}${line('Counted, in EGP',[whole(o.total)],'sum')}${o.min===null?'':line(`Minimum: ${NISAB} g of 21K gold<div class="small">at ${nf(o.gram)} EGP a gram</div>`,[nf(Math.round(o.min),0)])}${line('Zakat: 2.5%, one fortieth',[whole(o.due)],'sum')}</tbody></table>
+  <p class="soft" style="margin-top:10px">${open?`Balances of ${showD(cur.date)}, prices of today. `:''}Zakat uses the highest announced price, so it does not come out short. Your net worth uses the lowest.${gold?` Gold price from ${esc(gold.s)}, ${tm(gold.t)}.`:''}</p></div></div>
+  <div class="card"><details><summary>The rules used, with their sources</summary><ul class="list">${RULES.map(([r,...s])=>`<li><div class="main">${r}<div class="small">${s.map(([l,u])=>`<a href="${u}" target="_blank" rel="noopener noreferrer">${l}</a>`).join(', ')}</div></div></li>`).join('')}</ul></details>
+  <p style="margin-top:12px">Ask a scholar about your own case. Dar al-Ifta answers on <b>107</b> from inside Egypt. Ask first if you have shares, property or goods to sell, a bank deposit you live on, jewellery, shared money, or zakat of earlier years.</p></div>`;
+};
+// A line on Overview from a week before the zakat day until the zakat is paid.
+function zakatDue(){
+  const ys=zakatYears();if(!ys)return'';const c=ys.list[0],n=zakatOf().due-ys.next.paid,x=c?.left>0?[c.y,'Due since '+showD(c.date),c.left]:ys.next.date<=plusDays(today(),7)&&n>0?[ys.next.y,'Due '+showD(ys.next.date),n]:null;
+  return x?`<li>${icon('Zakat')}<div class="main">Zakat for ${x[0]}<div class="small">${x[1]}</div></div><div class="end"><div class="amt">${egp(x[2])}</div><a href="#plan/zakat">Open</a></div></li>`:'';
+}
+const IFTA=n=>['Dar al-Ifta '+n,'https://www.dar-alifta.org/ar/fatwa/details/'+n+'/'],AZHAR=['Al-Azhar Fatwa Center','https://gate.ahram.org.eg/News/5577116.aspx'];
+const RULES=[
+ ['<b>Minimum (nisab):</b> savings worth 85 g of 21K gold or more.',IFTA(21692),AZHAR],
+ ['<b>Amount:</b> 2.5% of everything counted, not only of the part above the minimum.',IFTA(18349),AZHAR],
+ ['<b>What counts:</b> cash, bank money, currencies, and gold or silver kept as savings, all added together. Gold a woman owns to wear is not counted.',AZHAR,IFTA(19754),IFTA(22484)],
+ ['<b>One Hijri year:</b> the savings must stay at or above the minimum for a full Hijri year. If they fall below it, a new year starts when they reach it again.',IFTA(19862),IFTA(13398)],
+ ['<b>New money:</b> what you add during the year is counted with the rest on your zakat day. It does not wait for a year of its own.',AZHAR,IFTA(17880)],
+ ['<b>Gold price:</b> the announced price without workmanship, on the day you pay. Where shops announce two prices, this app takes the higher one. That part is the app’s own careful choice.',['Dar al-Ifta, in El Watan','https://www.elwatannews.com/news/details/6781282']],
+ ['<b>Debts:</b> what you owe is taken off if it is due now.',AZHAR,IFTA(15928)],
+ ['<b>Money you lent:</b> counted when you get it back, for one year. Leave it out until then.',IFTA(23878)],
+ ['<b>Basic needs:</b> money saved for a home your family needs, or for marriage, is not counted. What is left over is.',IFTA(17733),IFTA(11882)],
+ ['<b>Paying:</b> at once when it is due. Early is allowed when it helps the poor, and so are parts during the year, finished before the next zakat day.',IFTA(20038),IFTA(13922)],
+ ['<b>Who receives it:</b> the poor and the others named in the Quran, 9:60. Not the payer’s parents, children or wife, but a brother or sister in need may.',IFTA(16568)],
+ ['<b>Earlier years:</b> zakat that was not paid is still owed for each year. If you do not know when it began, estimate as well as you can, and round up.',IFTA(17423),IFTA(17848)],
+ ['<b>Dates:</b> the Hijri dates here are calculated and can differ by a day from the moon sighting in Egypt.']];
 /* The what-if page. Nothing here changes real entries; Save keeps the list of changes so it opens the same on every device. */
 let sim={ahead:12,list:[],dirty:false};
 function readSim(){if(sim.dirty)return;const x=live(S.plan).find(r=>r._id==='sim');sim={ahead:x?.ahead||12,list:(x?.list||[]).filter(c=>CH[c?.k]).map(c=>({...c})),dirty:false}}
@@ -655,14 +763,14 @@ function shareList(){
   ${low&&low.have-low.want<-5?`<p style="margin-top:8px">Putting new savings into <b>${low.l.toLowerCase()}</b> closes the gap without selling anything.</p>`:''}
   ${s.months?`<p style="margin-top:8px">${spent.length?`Safety money: your pounds cover <b>${nf(w.cash/avg,1)} months</b> of spending. You want ${nf(s.months,1)}, which is ${egp(s.months*avg)}.`:'Safety money: this needs at least one full month of recorded spending.'}</p>`:''}`;
 }
-const LAB={deduct:'Taken off',cost:'Paid for each',want:'Price to wait for',done:'Done on',gold:'Gold %',fx:'Currency %',cash:'Pounds %',months:'Safety months',mode:'Price used',type:'Type',amount:'Amount',acct:'Account',to:'To account',toAmount:'Amount received',cat:'Category',date:'Date',payee:'Payee',note:'Note',name:'Name',unit:'Unit',opening:'Opening balance',openDate:'Opening date',price:'Price',source:'Source',limits:'Limits',every:'Repeats',next:'Next due',target:'Target',by:'Target date',deleted:'Deleted'};
-function fval(k,v){if(v===null||v==='')return'empty';if(k==='acct'||k==='to')return aname(v);if(k==='cat')return cname(v);if(k==='limits')return Object.entries(v).map(([m,n])=>m+': '+(hid?DOTS:nf(n))).join(', ')||'none';if(k==='deleted')return v?'yes':'no';if(k==='every')return EVERY[v]?.[0]||v;if(typeof v==='number')return hid?DOTS:nf(v,4);return/date|next|by|done/i.test(k)?showD(v):String(v)}
+const LAB={hday:'Hijri day',start:'First reached the minimum',hmonth:'Hijri month',debt:'Debts due now',need:'Saved for a need',out:'Left out',debts:'Debts taken off',gram:'21K gold, a gram',total:'Counted',min:'Minimum',due:'Zakat',deduct:'Taken off',cost:'Paid for each',want:'Price to wait for',done:'Done on',gold:'Gold %',fx:'Currency %',cash:'Pounds %',months:'Safety months',mode:'Price used',type:'Type',amount:'Amount',acct:'Account',to:'To account',toAmount:'Amount received',cat:'Category',date:'Date',payee:'Payee',note:'Note',name:'Name',unit:'Unit',opening:'Opening balance',openDate:'Opening date',price:'Price',source:'Source',limits:'Limits',every:'Repeats',next:'Next due',target:'Target',by:'Target date',deleted:'Deleted'};
+function fval(k,v){if(v===null||v==='')return'empty';if(k==='acct'||k==='to')return aname(v);if(k==='cat')return cname(v);if(k==='limits')return Object.entries(v).map(([m,n])=>m+': '+(hid?DOTS:nf(n))).join(', ')||'none';if(k==='deleted')return v?'yes':'no';if(k==='out'||k==='debts')return v.map(aname).join(', ')||'none';if(k==='hmonth')return HM[v-1][0];if(k==='every')return EVERY[v]?.[0]||v;if(typeof v==='number')return hid?DOTS:nf(v,4);return/date|next|by|done|start/i.test(k)?showD(v):String(v)}
 function traces(){
   const out=[],add=(kind,col,r)=>(r.log||[]).forEach((e,i)=>out.push({kind,col,r,e,i}));
   LISTS.forEach(k=>S[k].forEach(r=>add(k,k,r)));Object.entries(txParts).forEach(([c,a])=>a.forEach(r=>add('tx',c,r)));
   return out.sort((a,b)=>b.e.t.localeCompare(a.e.t));
 }
-const rname=(k,r)=>k==='tx'?(r.payee||{expense:'Spending',income:'Income',transfer:'Transfer',adjust:'Correction'}[r.type])+' '+qty(r.amount,unitOf(r.acct)||'EGP'):k==='prices'||k==='rates'?UNITS[r.unit]+' price':k==='moves'?'planned move':k==='plan'?r._id==='sim'?'what-if changes':'division of money':r.name;
+const rname=(k,r)=>k==='tx'?(r.payee||{expense:'Spending',income:'Income',transfer:'Transfer',adjust:'Correction'}[r.type])+' '+qty(r.amount,unitOf(r.acct)||'EGP'):k==='prices'||k==='rates'?UNITS[r.unit]+' price':k==='moves'?'planned move':k==='plan'?r._id==='sim'?'what-if changes':r._id==='zakat'?'zakat settings':r.y?'zakat for '+r.y:'division of money':r.name;
 function drawActivity(){
   const q=$('f-q').value.trim().toLowerCase(),ty=$('f-type').value,ac=$('f-acct').value,mo=$('f-month').value,ca=$('f-cat').value;
   const a=newest(txs()).filter(t=>(!ty||t.type===ty)&&(!ac||t.acct===ac||t.to===ac)&&(!ca||(ca==='none'?!t.cat&&(t.type==='expense'||t.type==='income'):t.cat===ca))&&(!mo||t.date.startsWith(mo))&&(!q||[t.payee,t.note,cname(t.cat),aname(t.acct)].join(' ').toLowerCase().includes(q)));
@@ -713,11 +821,18 @@ async function record(id,all){
   done.push(await save('recur',id,{next:nextDue({...r,next:days.at(-1)})},'Recorded'));
   toast(r.name+(days.length>1?' recorded '+days.length+' times':' recorded'),done.filter(Boolean));
 }
+const flip=(k,id)=>run(async()=>{const a=zk()[k]||[],on=a.includes(id),r=await save('plan','zakat',{[k]:on?a.filter(x=>x!==id):[...a,id]});toast('Saved',r?[r]:[])});
 const A={
  rate:u=>{const x=rule(u);openForm('rates',{_id:u,unit:u,mode:x.mode,deduct:x.deduct})},
  refresh:()=>run(async()=>{toast('Checking prices…');await prices.refresh();await store.pull();toast('Prices checked')}),
  buy:()=>trade(false),sell:()=>trade(true),moves:()=>openForm('moves'),shares:()=>openForm('plan',shares()),
  domove:id=>{const x=byId('moves',id);trade(unitOf(x.acct)!=='EGP',{acct:x.acct,to:x.to,amount:String(x.amount),move:id})},
+ zakat:()=>openForm('zakat',byId('plan','zakat')),
+ zyear:y=>{const x=zakatYears(),d=byId('plan','zakat-'+y)?.date||hijriDate(Number(y),zk().hmonth,zk().hday);openForm('zyear',{y:Number(y),date:d<x.first?x.first:d})},
+ zout:id=>flip('out',id),zdebt:id=>flip('debts',id),
+ // Opens a normal expense, named after its year in the note, so it is counted there and stays traceable.
+ zpay:y=>run(async()=>{const left=zakatYears().list.find(k=>k.y===Number(y))?.left;let c=live(S.cats).find(c=>c.type==='expense'&&zakatName(c.name))?._id;if(!c){c='c-zakat';await save('cats',c,{name:'Zakat',type:'expense',limits:{},deleted:false})}
+  openForm('tx');$('i-type').value='expense';$('i-catE').value=c;$('i-amount').value=left||'';$('i-note').value='Zakat '+y;sync()}),
  newkey:()=>openForm('newkey'),lock:()=>store.lock(),forget:()=>{if(confirm('Remove your budget and key from this device? The encrypted copy on GitHub stays.'))store.forget()},
  setup:()=>run(async()=>{const t=await store.code();try{await navigator.clipboard.writeText(t);toast('Setup code copied. Send it to yourself, then paste it in the app on the other device.')}catch{prompt('Copy this setup code:',t)}}),
  tx:k=>{openForm('tx');if(k){$('i-type').value=k;sync()}},accounts:()=>openForm('accounts'),cats:()=>openForm('cats'),recur:k=>{openForm('recur');if(k==='income'){$('i-type').value='income';$('i-every').value='month'}else if(EVERY[k])$('i-every').value=k;sync()},goals:()=>openForm('goals'),

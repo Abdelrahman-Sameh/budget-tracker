@@ -12,7 +12,7 @@ await lab(pricesFile,shots,async({device,ok,until,errors})=>{
   await pc.js(`store.write('accounts',r=>{const a=(n,u,o)=>({name:n,unit:u,opening:o,openDate:'2026-01-01',log:[]});r.cash=a('Cash','EGP',100000);r.eur=a('Euros','EUR',1000);r.gold=a('Gold','G24',10)})`);
   await pc.js(`store.write('cats',r=>{r.food={name:'Food',type:'expense',limits:{'2020-01':3000},log:[]}})`);
   const code=await pc.js('store.code()');await ph.see('Connect your private storage');await ph.click('I have a setup code');await ph.fill({'g-text':code,'g-code':'blue river 42'});await ph.click('Connect');await ph.see('Synced');
-  await wait(800);const Q=await pc.js(`({g:prices.quote('G24').price,e:prices.quote('EUR').price,b:prices.buy('G24')})`);
+  await wait(800);const Q=await pc.js(`({g:prices.quote('G24').price,e:prices.quote('EUR').price,b:prices.top('G24').p})`);
   const table=(d,n)=>d.js(`[...document.querySelectorAll('.view:not([hidden]) table')][${n}].innerText.split('\\n').map(r=>r.split('\\t').map(c=>c.trim()))`);
   const cells=async(d,n,label)=>{const r=await d.js(`[...[...document.querySelectorAll('.view:not([hidden]) table')][${n}].rows].filter(r=>r.cells[0].textContent===${JSON.stringify(label)}).map(r=>[...r.cells].slice(1).map(c=>c.firstChild.textContent))[0]`);return r.map(num)};
   // bills of every kind
