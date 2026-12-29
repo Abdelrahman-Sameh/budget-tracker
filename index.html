@@ -178,7 +178,7 @@ summary{cursor:pointer;font-weight:700;padding:10px 0;min-height:44px}details .l
 .change{display:grid;grid-template-columns:minmax(0,1.3fr) minmax(0,1fr) minmax(0,1fr) auto;gap:8px 12px;align-items:center;border-top:1px solid var(--line);padding:10px 0}
 .change .unit{color:var(--soft)}
 .change .bad{grid-column:1/-1}
-#s-top{position:sticky;top:0;z-index:2;background:var(--panel);padding:4px 0 12px;margin-bottom:12px;border-bottom:1px solid var(--line)}
+#s-top{position:sticky;top:var(--top,0px);z-index:2;background:var(--panel);padding:4px 0 12px;margin-bottom:12px;border-bottom:1px solid var(--line)}
 .answer{font-size:clamp(30px,5vw,46px);font-weight:800;margin:4px 0}
 #gate{max-width:560px}
 #gate label{display:block;margin-top:16px;font-weight:500}
@@ -188,6 +188,11 @@ summary{cursor:pointer;font-weight:700;padding:10px 0;min-height:44px}details .l
 #gate .tick input{width:22px;min-height:22px;height:22px;margin:0}
 #sync.bad{color:var(--badtext)}
 @media(min-width:761px){#add.dup{display:none}}
+/* The menu stays in view on a PC. Not on a phone held sideways, where it would take a third of the screen. */
+@media(min-width:761px) and (min-height:500px){
+ html{--top:var(--head,0px);scroll-padding-top:var(--top)}
+ header{position:sticky;top:0;z-index:3;background:var(--bg);border-bottom:1px solid var(--line);box-shadow:0 0 0 100vmax var(--bg);clip-path:inset(0 -100vmax)}
+}
 @media(max-width:760px){
  .quick button{flex-direction:column;gap:4px;min-height:66px;padding:8px 2px;font-size:14px}
  .two{grid-template-columns:minmax(0,1fr)}.col{display:contents}

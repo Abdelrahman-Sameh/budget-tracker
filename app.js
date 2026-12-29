@@ -880,6 +880,7 @@ let want=null; // the category and month to show when Activity opens
 let queued=false;const redraw=()=>{if(!queued){queued=true;requestAnimationFrame(()=>{queued=false;draw()})}};
 function route(){const[h,t]=location.hash.slice(1).split('/');planTab=P[t]?t:'bills';if(planTab!=='statement')zTo='';view=['overview','activity','invest','plan','accounts','trace'].includes(h)?h:'overview';draw()}
 addEventListener('hashchange',()=>{route();scrollTo(0,0)});
+new ResizeObserver(([e])=>document.documentElement.style.setProperty('--head',e.target.offsetHeight+'px')).observe(document.querySelector('header')); // what stops below the menu needs its height
 ['f-q','f-type','f-acct','f-cat','f-month'].forEach(i=>$(i).addEventListener('input',()=>{moreA=100;drawActivity()}));
 ['t-q','t-kind'].forEach(i=>$(i).addEventListener('input',()=>{moreT=100;drawTrace()}));
 
