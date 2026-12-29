@@ -81,6 +81,10 @@ await lab(pricesFile,shots,async({device,ok,until,errors})=>{
   if(shots){await size(pc,1280,700,false);for(const m of['light','dark']){await pc.js(`theme.set('${m}')`);for(const v of['overview','plan/whatif']){await scrolled(pc,v);const r=await pc.raw('Page.captureScreenshot',{format:'png'});(await import('node:fs')).writeFileSync(shots+'/menu-'+m+'-'+v.replace('/','-')+'.png',Buffer.from(r.data,'base64'))}}}
   await size(ph,844,390,true);const side=await scrolled(ph,'overview');ok('iPhone sideways: the menu scrolls away',side.y>300&&side.bottom<0,JSON.stringify(side));
   await size(ph,390,844,true);const up=await scrolled(ph,'plan/whatif');ok('iPhone: the bar stays at the bottom, the answer at the top',up.y>50&&up.bottom<0&&up.seen&&Math.abs(up.answer)<1.5,JSON.stringify(up));
+  // late Egyptian prices: silent for the usual gaps of GitHub, a warning after that
+  for(const h of[11,13]){const at=new Date(Date.now()-h*36e5).toISOString();await pc.go('overview');await pc.js(`(()=>{const f=window.realFetch||=fetch;window.fetch=async(u,o)=>{const r=await f(u,o);return String(u).endsWith('prices.json')?new Response(JSON.stringify({...await r.json(),at:'${at}'})):r};return prices.refresh()})()`);await until(()=>pc.js(`prices.status().published==='${at}'`),'older prices');await wait(200);
+    ok('prices from '+h+' hours ago: '+(h>12?'a warning':'no warning'),(await pc.js(`document.querySelector('#v-overview').innerText`)).includes('GitHub is late')===h>12)}
+  await pc.js(`window.fetch=realFetch`);
   // fits every screen, on a small iPhone too
   for(const wd of[390,320]){await ph.raw('Emulation.setDeviceMetricsOverride',{width:wd,height:700,deviceScaleFactor:2,mobile:true});let wide=[];for(const v of views){await ph.go(v);if(await ph.js(`document.documentElement.scrollWidth>${wd}`))wide.push(v)}await ph.js(`document.getElementById('add').click()`);await wait(120);if(await ph.js(`document.getElementById('dlg').scrollWidth>document.getElementById('dlg').clientWidth`))wide.push('form');await ph.click('Cancel');ok('everything fits a screen of '+wd,!wide.length,wide)}
   ok('no page errors',!errors.length,errors.join('\n'));

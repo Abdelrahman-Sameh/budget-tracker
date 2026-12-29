@@ -618,7 +618,7 @@ const V={
   w.missing.forEach(u=>notes.push([`${UNITS[u]} has no price, so it is left out of these totals.`,'price','Add price',isGold(u)?'G24':u]));
   [...new Set(live(S.accounts).filter(a=>a.unit!=='EGP').map(a=>isGold(a.unit)?'G24':a.unit))].forEach(u=>{const p=priceRec(u,today());if(p&&!liveQuote(u)&&(parseD(today())-parseD(p.date))/864e5>7)notes.push([`${UNITS[u]} price is from ${showD(p.date)}.`,'price','Update',u])});
   caps.filter(c=>(sp.by[c._id]||0)>limitFor(c,m)).forEach(c=>notes.push([`${c.name} is ${egp(sp.by[c._id]-limitFor(c,m))} over its limit.`]));
-  const s=prices.status();if(s.published&&Date.now()-new Date(s.published)>36e5*6)notes.push([`Egyptian bank and gold shop prices were last collected ${tm(s.published)}. The price job on GitHub may have stopped.`]);
+  const s=prices.status();if(s.published&&Date.now()-new Date(s.published)>36e5*12)notes.push([`Gold shop and bank prices in Egypt are from ${tm(s.published)}. GitHub is late with collecting them.`]); // up to 10.5 hours is normal
   live(S.moves).filter(x=>!x.done).forEach(x=>{const k=moveState(x);if(k.ready&&(x.want||x.by))notes.push([k.name+': '+k.text,'domove','Do it',x._id])});
   const first=live(S.accounts).map(a=>a.openDate).sort()[0]?.slice(0,7)||m,ms=[];for(let i=11;i>=0;i--){const k=addMonth(m,-i);if(k>=first)ms.push(k)}
   const due=dueList(),zd=zakatDue(),cats=Object.entries(sp.by).sort((a,b)=>b[1]-a[1]);
