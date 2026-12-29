@@ -4,7 +4,7 @@ import{lab,wait}from'./devices.mjs';
 const[,,pricesFile,shots]=process.argv;
 const pad=n=>String(n).padStart(2,'0'),ymd=d=>d.getFullYear()+'-'+pad(d.getMonth()+1)+'-'+pad(d.getDate()),D=new Date(),day=n=>ymd(new Date(D.getFullYear(),D.getMonth(),D.getDate()+n)),T=day(0);
 const num=s=>Number(s.replace(/−/g,'-').replace(/[^\d.-]/g,'')),near=(a,b,by=1.01)=>Math.abs(a-b)<=by;
-await lab(pricesFile,shots,async({device,ok,until,errors})=>{
+await lab(pricesFile,shots,async({device,gh,ok,until,errors})=>{
   const ph=await device('iPhone',390,844,true),pc=await device('PC',1280,900,false);
   await ph.see('Connect your private storage');await ph.fill({'g-repo':'me/data','g-key':'test-key'});await ph.click('Continue');await ph.see('Choose a passcode');
   await ph.fill({'g-code':'blue river 42','g-again':'blue river 42'});await ph.click('Create my budget');await ph.see('Synced');
@@ -84,7 +84,14 @@ await lab(pricesFile,shots,async({device,ok,until,errors})=>{
   // late Egyptian prices: silent for the usual gaps of GitHub, a warning after that
   for(const h of[11,13]){const at=new Date(Date.now()-h*36e5).toISOString();await pc.go('overview');await pc.js(`(()=>{const f=window.realFetch||=fetch;window.fetch=async(u,o)=>{const r=await f(u,o);return String(u).endsWith('prices.json')?new Response(JSON.stringify({...await r.json(),at:'${at}'})):r};return prices.refresh()})()`);await until(()=>pc.js(`prices.status().published==='${at}'`),'older prices');await wait(200);
     ok('prices from '+h+' hours ago: '+(h>12?'a warning':'no warning'),(await pc.js(`document.querySelector('#v-overview').innerText`)).includes('GitHub is late')===h>12)}
-  await pc.js(`window.fetch=realFetch`);
+  // the reader of Egyptian prices: newer prices win, older ones don't, and without it the file of GitHub is used
+  await pc.go('accounts');const at=ms=>new Date(Date.now()-ms).toISOString().replace(/\.\d+/,''),shop=()=>pc.js(`prices.egypt('G24')?.p`),bank=()=>pc.js(`prices.egypt('EUR')?.p`),fresh=async()=>{await pc.js('prices.refresh()');await wait(150)};
+  const fileGold=await shop(),fileEur=await bank();gh.egypt={at:at(0),failed:[],v:{edBuy:[4321,at(6e4),'eDahab'],edSell:[4344,at(6e4),'eDahab'],bankEur:[43.21,at(0),'middle of 9 Egyptian banks']}};await fresh();
+  ok('fresh Egyptian prices replace the older file',await shop()===4321&&await bank()===43.21,[await shop(),await bank()]);ok('what is missing still comes from the file',await pc.js(`prices.egypt('USD')?.p>0`));
+  ok('the app shows their time and no warning',await pc.js(`prices.status().published==='${gh.egypt.at}'&&document.querySelector('#v-accounts').innerText.includes('read about every 10 minutes')`));
+  const asked=gh.egyptAsked;await fresh();ok('it is asked again only after 10 minutes',gh.egyptAsked===asked,[asked,gh.egyptAsked]);
+  gh.egypt={at:at(0),failed:['ed: answered 403'],v:{edBuy:[1111,at(90*864e5),'eDahab']}};await pc.reload();await pc.see('Synced');await until(()=>pc.js(`!!prices.egypt('G24')`),'prices');await wait(400);ok('a very old price never wins',await shop()===fileGold,await shop());
+  gh.egypt=null;await pc.reload();await pc.see('Synced');await until(()=>pc.js(`!!prices.egypt('EUR')`),'prices');ok('without the reader the file is used',await shop()===fileGold&&await bank()===fileEur,[await shop(),fileGold]);
   // fits every screen, on a small iPhone too
   for(const wd of[390,320]){await ph.raw('Emulation.setDeviceMetricsOverride',{width:wd,height:700,deviceScaleFactor:2,mobile:true});let wide=[];for(const v of views){await ph.go(v);if(await ph.js(`document.documentElement.scrollWidth>${wd}`))wide.push(v)}await ph.js(`document.getElementById('add').click()`);await wait(120);if(await ph.js(`document.getElementById('dlg').scrollWidth>document.getElementById('dlg').clientWidth`))wide.push('form');await ph.click('Cancel');ok('everything fits a screen of '+wd,!wide.length,wide)}
   ok('no page errors',!errors.length,errors.join('\n'));

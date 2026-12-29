@@ -1,13 +1,15 @@
-// Works out today's cautious prices: world gold and currencies read directly, Egyptian prices from the file GitHub Actions publishes.
+// Works out today's cautious prices: world gold and currencies read directly, Egyptian prices from a small reader on Cloudflare, or from the file GitHub Actions publishes.
 {
 const OUNCE=31.1034768,DEDUCT={EUR:1,USD:1};
 const site=/^([\w-]+)\.github\.io$/.exec(location.hostname)?.[1],page=location.pathname.split('/')[1];
 const FILE=site?'https://raw.githubusercontent.com/'+site+'/'+page+'/prices/prices.json':'prices.json';
-let file=null,gold=null,fx=null,spare=null,checked=null,busy=null;
-const json=async u=>{const r=await fetch(u,{cache:'no-store',signal:AbortSignal.timeout(12000)});if(!r.ok)throw Error(r.status);return r.json()};
+const READER='https://egypt-prices.asameh.workers.dev/'; // the newest public prices of eDahab and the banks, at most about 10 minutes old
+let file=null,egypt=null,gold=null,fx=null,spare=null,checked=null,busy=null;
+const json=async(u,ms=12000)=>{const r=await fetch(u,{cache:'no-store',signal:AbortSignal.timeout(ms)});if(!r.ok)throw Error(r.status);return r.json()};
 const good=q=>Array.isArray(q)&&q[0]>0?q:null; // [value, market time, source]
 const younger=(a,b)=>!a?b:!b?a:a[1]>=b[1]?a:b;
-const v=k=>good(file?.v?.[k]);
+const v=k=>younger(good(file?.v?.[k]),good(egypt?.v?.[k]));
+const collected=()=>[file?.at,egypt&&!egypt.failed?.length?egypt.at:null].filter(Boolean).sort().at(-1)||null; // when Egyptian prices last arrived in full
 const direct=u=>fx&&good([fx.rates.EGP/(u==='USD'?1:fx.rates[u]),fx.date,'World rate, live']);
 const usd=()=>{const l=direct('USD');if(l&&Date.now()-new Date(l[1])<864e5)return l;const s=spare&&good([spare.rates.EGP,new Date(spare.time_last_update_unix*1000).toISOString(),'ExchangeRate-API, once a day']),f=v('usd');return f&&Date.now()-new Date(file.at)<864e5?f:younger(f,s)};
 // An answer more than four days old is not a price of today (four days covers long weekends).
@@ -40,11 +42,13 @@ window.prices={
   egypt:u=>sources(u).find(x=>x.k!=='world')||null,
   jobPage:site?'https://github.com/'+site+'/'+page+'/actions/workflows/prices.yml':null,
   trend:()=>file?.trend||null,
-  status:()=>({checked,published:file?.at||null}),
+  status:()=>({checked,published:collected()}),
   refresh:()=>busy||=(async()=>{
-    const[f,g,c]=await Promise.allSettled([json(FILE),json('https://api.gold-api.com/price/XAU'),json('https://api.fxratesapi.com/latest?base=USD&currencies=AED,EGP,EUR,GBP,SAR')]);
+    const old=!egypt||Date.now()-new Date(egypt.at)>6e5;
+    const[f,g,c,e]=await Promise.allSettled([json(FILE),json('https://api.gold-api.com/price/XAU'),json('https://api.fxratesapi.com/latest?base=USD&currencies=AED,EGP,EUR,GBP,SAR'),old?json(READER,5e3):null]);
     if(c.status==='fulfilled'&&c.value.rates?.EGP>0&&c.value.date)fx=c.value;
     if(f.status==='fulfilled'&&f.value?.v)file=f.value;
+    if(e.status==='fulfilled'&&e.value?.v)egypt=e.value;
     if(g.status==='fulfilled'&&g.value.price>0)gold=[g.value.price,g.value.updatedAt,'World gold price, live'];
     if(!file||Date.now()-new Date(file.at)>864e5)await json('https://open.er-api.com/v6/latest/USD').then(j=>{if(j.rates?.EGP)spare=j},()=>{});
     if(f.status==='fulfilled'||g.status==='fulfilled'||c.status==='fulfilled'||spare)checked=new Date().toISOString();

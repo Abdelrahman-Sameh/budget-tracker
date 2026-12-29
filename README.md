@@ -14,7 +14,7 @@ A private budget app for a computer and a phone. It tracks cash, foreign currenc
 You need a GitHub account.
 
 1. Copy this repository to your account, as a public repository, and turn on the website: **Settings > Pages**, branch **main**, folder **/ (root)**.
-2. Start the price job once: **Actions > Prices > Run workflow**. GitHub decides when the scheduled runs really start, often hours apart. Don't make the job run nonstop.
+2. Start the price job once: **Actions > Prices > Run workflow**. GitHub decides when the scheduled runs really start, often hours apart. Don't make the job run nonstop. For fresher Egyptian prices, the app also asks a small reader on Cloudflare (`READER` in `prices.js`), which answers only this website. In a copy of your own it stays silent, and the file of the job is used.
 3. Create a second, **private** repository for your data.
 4. Create a [fine-grained key](https://github.com/settings/personal-access-tokens/new) for that private repository only, with **Contents: Read and write**.
 5. Open your website, type the name of the private repository, paste the key and choose a passcode.
