@@ -1,13 +1,15 @@
 // How the app opens: offline, on a weak signal, and when a new version arrives.
 // Run: node tests/open.test.mjs PRICES.json
+import{readFileSync}from'node:fs';
 import{lab,wait}from'./devices.mjs';
+const FILES=readFileSync(new URL('../sw.js',import.meta.url),'utf8').match(/FILES=\[(.*?)\]/)[1].split(',').map(f=>f.slice(1,-1)); // every file the app needs
 const[,,pricesFile]=process.argv;
 await lab(pricesFile,null,async({device,gh,ok,until,errors})=>{
   const pc=await device('PC',1280,900,false);
   await pc.see('Connect your private storage');await pc.fill({'g-repo':'me/data','g-key':'test-key'});await pc.click('Continue');await pc.see('Choose a passcode');
   await pc.fill({'g-code':'blue river 42','g-again':'blue river 42'});await pc.click('Create my budget');await pc.see('Synced');
   await pc.js(`store.write('accounts',r=>{r.cash={name:'Cash','unit':'EGP',opening:12345,openDate:'2026-01-01',log:[]}})`);
-  await until(()=>pc.js(`!!navigator.serviceWorker.controller&&caches.open('app').then(c=>c.keys()).then(k=>k.length>=9)`),'saved for offline');
+  await until(()=>pc.js(`!!navigator.serviceWorker.controller&&caches.open('app').then(c=>Promise.all(${JSON.stringify(FILES)}.map(f=>c.match(f)))).then(r=>r.every(Boolean))`),'saved for offline');
   // A version is a mark in the page and one in app.js, so a mix of two versions can be seen.
   const version=n=>p=>p==='/'?{edit:b=>b.replace('<head>',`<head><meta name="v" content="${n}">`)}:p==='/app.js'?{edit:b=>b+`\nwindow.appV=${n};`}:null;
   const seen=()=>pc.js(`[document.querySelector('meta[name=v]')?.content||'0',String(window.appV||0),document.body.innerText.includes('12,345')].join()`);
