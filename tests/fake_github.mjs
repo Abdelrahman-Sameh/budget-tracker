@@ -7,7 +7,7 @@ export function start(port=0,prices){
   const sha=b=>crypto.createHash('sha1').update('blob '+b.length+'\0').update(b).digest('hex');
   const listing=()=>Object.entries(s.files).map(([n,h])=>({name:n,sha:h,type:'file'}));
   const srv=http.createServer(async(q,r)=>{
-    const u=new URL(q.url,'http://x'),me='http://localhost:'+srv.address().port;
+    const u=new URL(q.url,'http://x'),me='http://localhost:'+srv.address()?.port; // a late request can arrive while it closes
     const send=(c,b,t='application/json')=>{r.writeHead(c,{'Content-Type':t,'Cache-Control':'no-store'});r.end(typeof b==='string'||Buffer.isBuffer(b)?b:JSON.stringify(b))};
     if(u.pathname.startsWith('/gh/')){
       if(s.down)return q.socket.destroy();

@@ -48,8 +48,8 @@ await lab(pricesFile,shots,async({device,ok,until,errors})=>{
   ok('tomorrow is not shown as due today',!(await pc.js(`document.querySelector('#v-overview').innerText`)).includes('Lunch\n'+'Due'));
   await pc.click('Undo');await pc.see('Undone');ok('undo takes all of them back',(await lunch(pc)).length===0&&await pc.js(`store.list('recur').find(r=>r.name==='Lunch').next`)===day(-3));
   await pc.go('activity');await pc.go('overview');await pc.click('Record all 4');await pc.see('Lunch recorded 4 times');
-  // working days skip Friday and Saturday
-  const thu=[...Array(7).keys()].map(i=>-7-i).find(n=>new Date(day(n)+'T12:00').getDay()===4);let work=0;for(let n=thu;n<=0;n++)if(new Date(day(n)+'T12:00').getDay()<5)work++;
+  // working days skip Friday and Saturday. Start at most 9 days back: 14 days of entries would already allow a prediction
+  const thu=[...Array(7).keys()].map(i=>-3-i).find(n=>new Date(day(n)+'T12:00').getDay()===4);let work=0;for(let n=thu;n<=0;n++)if(new Date(day(n)+'T12:00').getDay()<5)work++;
   await pc.js(`store.write('recur',r=>{r.bus={name:'Bus',type:'expense',amount:20,acct:'cash',cat:null,every:'workday',next:'${day(thu)}',day:1,log:[]}})`);
   await pc.see(work+' not recorded');await pc.click('Record all '+work);await pc.see('Bus recorded');
   ok('working days leave out Friday and Saturday',await pc.js(`store.list('tx'+new Date().getFullYear()).concat(store.list('tx'+(new Date().getFullYear()+1))).filter(t=>t.payee==='Bus').every(t=>new Date(t.date+'T12:00').getDay()<5)`));
