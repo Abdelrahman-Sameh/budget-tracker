@@ -37,11 +37,11 @@ await lab(pricesFile,shots,async({device,gh,ok,until,errors})=>{
   ok('iPhone shows the same total',Math.abs(await total(ph)-want)<1.5,await total(ph));
   ok('no sideways scrolling on iPhone',await ph.js('document.documentElement.scrollWidth<=390'));
   // buy gold on the phone
-  await ph.go('overview');await ph.click('Buy');await ph.fill({'i-amount':'50,000'});
+  await ph.go('overview');await ph.go('accounts');await ph.click('Buy');await ph.fill({'i-amount':'50,000'});
   ok('preview of a purchase',Math.abs(num((await ph.js(`document.querySelector('#pre b').textContent`)).replace('24K',''))-50000/q.b)<0.002,await ph.js(`document.getElementById('pre').innerText`));
   await ph.fill({'i-toAmount':'7.60'});await ph.see('6,578.95');await ph.shot('2-dlg-buy');await ph.save();
   await ph.go('invest');const loss=7.6*q.g-50000;await ph.see('7.6 g 24K for 50,000 EGP');
-  ok('gain is right',(await ph.js(`document.getElementById('v-invest').innerText`)).includes(Math.abs(Math.round(loss)).toLocaleString('en-US')),loss);
+  ok('gain is right',(await ph.js(`document.getElementById('v-accounts').innerText`)).includes(Math.abs(Math.round(loss)).toLocaleString('en-US')),loss);
   await pc.pull();await pc.go('invest');ok('PC receives it',await pc.see('7.6 g 24K for 50,000 EGP'));
   // expense, trace, category total
   await pc.go('overview');await pc.click('Expense');await pc.fill({'i-amount':'750','i-payee':'Fuel station'});
@@ -65,7 +65,7 @@ await lab(pricesFile,shots,async({device,gh,ok,until,errors})=>{
   // missing files are an alarm, not an empty budget
   const keepFiles={...gh.files};delete gh.files['accounts.bin'];await pc.pull();ok('a missing file raises an alarm',await pc.see('files are missing')&&await pc.js(`store.list('accounts').length`)===had);gh.files=keepFiles;await pc.pull();
   // expired key
-  gh.token='new-key';await pc.pull();ok('explains an expired key',await pc.see('may have expired'));await pc.go('accounts');await pc.click('Replace GitHub key');await pc.fill({'i-key':'new-key'});await pc.save();ok('accepts a new key',await pc.see('New key saved'));gh.token='test-key';await pc.js(`store.newToken('test-key')`);
+  gh.token='new-key';await pc.pull();ok('explains an expired key',await pc.see('may have expired'));await pc.go('settings');await pc.click('Replace GitHub key');await pc.fill({'i-key':'new-key'});await pc.save();ok('accepts a new key',await pc.see('New key saved'));gh.token='test-key';await pc.js(`store.newToken('test-key')`);
   // plan
   await pc.go('plan/goals');await pc.js(`document.querySelector('[data-act=moves]').click()`);await pc.fill({'i-acct':'x-acct-7','i-to':'x-acct-8','i-amount':'1000','i-want':'10'});await pc.save();ok('planned move says the price is reached',await pc.see('Your price of 10 EGP is reached'));
   await pc.js(`document.querySelector('[data-act=shares]').click()`);await pc.fill({'i-gold':'50','i-fx':'20','i-cash':'20'});await pc.click('Save');ok('shares must add up to 100',await pc.see('must add up to 100'));await pc.fill({'i-cash':'30'});await pc.save();ok('shows what is short',await pc.see('closes the gap'));
@@ -74,7 +74,7 @@ await lab(pricesFile,shots,async({device,gh,ok,until,errors})=>{
   await pc.go('trace');const t0=await pc.js(`store.list('plan')[0].log.length`);await pc.js(`[...document.querySelectorAll('#trace li')].find(l=>l.innerText.includes('division of money')).querySelector('[data-act=undo]').click()`);await pc.see('Undone');ok('undo is recorded too',await pc.js(`store.list('plan')[0].log.length`)===t0+1);
   // reload, lock
   await pc.reload();await pc.see('Net worth').catch(()=>{});await pc.go('overview');ok('reopens without asking again',await pc.see('Net worth'));
-  await pc.go('accounts');await pc.click('Lock now');await pc.see('Keep this device unlocked');ok('locking hides everything',!(await pc.js('document.body.innerText')).includes('EGP'));
+  await pc.go('settings');await pc.click('Lock now');await pc.see('Keep this device unlocked');ok('locking hides everything',!(await pc.js('document.body.innerText')).includes('EGP'));
   await pc.fill({'g-code':'blue river 42'});await pc.click('Open');await pc.see('Synced');
   if(shots){for(const v of['overview','invest','plan','accounts','activity','trace']){await pc.go(v);await wait(300);await pc.shot('pc-'+v);if(v!=='activity'){await ph.pull();await ph.go(v);await wait(300);await ph.shot('ph-'+v)}}}
   ok('no page errors',!errors.length,errors.join('\n'));

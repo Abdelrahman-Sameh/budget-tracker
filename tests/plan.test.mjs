@@ -45,7 +45,7 @@ await lab(pricesFile,shots,async({device,ok,until,errors})=>{
   const lunch=d=>d.js(`Array.from({length:3},(_,i)=>store.list('tx'+(new Date().getFullYear()-1+i))).flat().filter(t=>t.payee==='Lunch'&&!t.deleted).map(t=>t.date).sort()`);
   ok('one entry for each day',JSON.stringify(await lunch(pc))===JSON.stringify([-3,-2,-1,0].map(n=>day(n))),JSON.stringify(await lunch(pc)));
   ok('the next one is tomorrow',await pc.js(`store.list('recur').find(r=>r.name==='Lunch').next`)===day(1));
-  ok('tomorrow is not shown as due today',!(await pc.js(`document.querySelector('#v-overview').innerText`)).includes('Lunch\n'+'Due'));
+  ok('tomorrow is not shown as due today',!(await pc.js(`document.querySelector('#v-home').innerText`)).includes('Lunch\n'+'Due'));
   await pc.click('Undo');await pc.see('Undone');ok('undo takes all of them back',(await lunch(pc)).length===0&&await pc.js(`store.list('recur').find(r=>r.name==='Lunch').next`)===day(-3));
   await pc.go('activity');await pc.go('overview');await pc.click('Record all 4');await pc.see('Lunch recorded 4 times');
   // working days skip Friday and Saturday. Start at most 9 days back: 14 days of entries would already allow a prediction
@@ -59,8 +59,9 @@ await lab(pricesFile,shots,async({device,ok,until,errors})=>{
   await pc.js(`store.write('tx'+new Date().getFullYear(),r=>{for(let i=0;i<20;i++){const d=new Date();d.setDate(d.getDate()-i);r['e'+i]={type:'expense',amount:210,acct:'cash',date:d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0'),cat:'food',payee:'Shop',note:'',log:[]}}})`);
   await pc.see('Everyday spending is about 210 EGP a day');ok('everyday spending leaves out bills',true);
   const bus=20*work,spentAll=20*210+400+bus,cash0=100000-spentAll;
-  const c7=await cells(pc,3,'Last 7 days');ok('last 7 days: bills and everyday are separate',near(c7[1],7*210)&&c7[0]>=400&&near(c7[2],c7[0]+c7[1]),JSON.stringify(c7));
-  ok('today',JSON.stringify((await cells(pc,3,'Today')).slice(1,2))==='[210]');
+  await pc.go('activity/summary');const c7=await cells(pc,0,'Last 7 days');ok('last 7 days: bills and everyday are separate',near(c7[1],7*210)&&c7[0]>=400&&near(c7[2],c7[0]+c7[1]),JSON.stringify(c7));
+  ok('today',JSON.stringify((await cells(pc,0,'Today')).slice(1,2))==='[210]');
+  await pc.go('plan');
   // this month and next month, day by day
   const D=new Date(),end1=ymd(new Date(D.getFullYear(),D.getMonth()+1,0)),end2=ymd(new Date(D.getFullYear(),D.getMonth()+2,0));
   const clamp=(b,k)=>{const x=new Date(b+'T12:00'),l=new Date(x.getFullYear(),x.getMonth()+k+1,0);return ymd(new Date(l.getFullYear(),l.getMonth(),Math.min(x.getDate(),l.getDate())))};
@@ -70,7 +71,7 @@ await lab(pricesFile,shots,async({device,ok,until,errors})=>{
   ok('bills to come, this month and next',near(B[0],w1.bills)&&near(B[1],w2.bills),JSON.stringify([B,w1,w2]));ok('income to come',near(I[0],w1.inn)&&near(I[1],w2.inn),JSON.stringify(I));ok('everyday spending to come',near(E[0],w1.ev)&&near(E[1],w2.ev),JSON.stringify(E));
   const c1=cash0+w1.inn-w1.bills-w1.ev,c2=c1+w2.inn-w2.bills-w2.ev;ok('pounds left at the end',near(L[0],c1,51)&&near(L[1],c2,51),JSON.stringify([L,c1,c2]));
   if(shots)await pc.shot('plan-bills-light');
-  const bars=()=>pc.js(`document.querySelectorAll('#v-plan .chart>div').length`);ok('spending by day',await bars()===14);await pc.click('[data-act=per][data-id=month]');await wait(150);ok('spending by month',await bars()===6);await pc.click('[data-act=per][data-id=week]');await wait(150);ok('spending by week',await bars()===8);
+  await pc.go('activity/summary');const bars=()=>pc.js(`document.querySelectorAll('#a-summary .chart>div').length`);ok('it starts with months',await bars()===6);await pc.click('[data-act=per][data-id=day]');await wait(150);ok('spending by day',await bars()===14);await pc.click('[data-act=per][data-id=month]');await wait(150);ok('spending by month',await bars()===6);await pc.click('[data-act=per][data-id=week]');await wait(150);ok('spending by week',await bars()===8);
   // limits show where a category is heading
   await pc.go('plan/limits');const dim=Number(T.slice(8)),inMonth=Math.min(20,dim),head=210*inMonth+(dim>=7?210*inMonth/Math.min(dim,20)*(Number(end1.slice(8))-dim):0);
   if(dim>=7){const t=await pc.js(`document.querySelector('#v-plan').innerText`),g=num(t.match(/heading for ([\d,]+)/)?.[1]||'0');ok('a limit shows where it is heading',near(g,head,51),[g,head])}else ok('no early guess in the first week',!(await pc.js(`document.querySelector('#v-plan').innerText`)).includes('heading for'));
@@ -97,10 +98,10 @@ await lab(pricesFile,shots,async({device,ok,until,errors})=>{
   await pc.click('Start again');ok('start again clears the list',await pc.js(`document.querySelectorAll('#s-list .change').length`)===0);
   // colours
   const bg=d=>d.js(`getComputedStyle(document.body.parentNode).backgroundColor`);ok('follows the device: light on the PC, dark on the iPhone',await bg(pc)==='rgb(243, 243, 242)'&&await bg(ph)==='rgb(17, 18, 19)',[await bg(pc),await bg(ph)]);
-  await pc.click('#mode');ok('the button switches to dark',await bg(pc)==='rgb(17, 18, 19)');await pc.reload();await pc.see('Synced');ok('and stays after reopening',await bg(pc)==='rgb(17, 18, 19)');
-  await pc.go('accounts');await pc.click('Same as device');ok('back to the device setting',await bg(pc)==='rgb(243, 243, 242)');
+  await pc.go('settings');await pc.click('Dark');ok('the button switches to dark',await bg(pc)==='rgb(17, 18, 19)');await pc.reload();await pc.see('Synced');ok('and stays after reopening',await bg(pc)==='rgb(17, 18, 19)');
+  await pc.go('settings');await pc.click('Same as device');ok('back to the device setting',await bg(pc)==='rgb(243, 243, 242)');
   for(const v of['overview','activity','invest','plan/bills','plan/whatif','plan/limits','plan/goals','accounts','trace']){await ph.go(v);const w=await ph.js('document.documentElement.scrollWidth');if(w>390)ok('no sideways scrolling on '+v,false,w)}ok('every screen fits the iPhone',true);
   if(shots){for(const v of['overview','plan/bills','plan/whatif','plan/limits','accounts']){await ph.go(v);await wait(250);await ph.shot('ph-dark-'+v.replace('/','-'))}await ph.raw('Emulation.setEmulatedMedia',{features:[{name:'prefers-color-scheme',value:'light'}]});await ph.go('overview');await wait(250);await ph.shot('ph-light-overview');
-    await pc.go('overview');await wait(250);await pc.shot('pc-light-overview');await pc.click('#mode');for(const v of['overview','plan/bills','plan/whatif']){await pc.go(v);await wait(250);await pc.shot('pc-dark-'+v.replace('/','-'))}}
+    await pc.go('overview');await wait(250);await pc.shot('pc-light-overview');await pc.go('settings');await pc.click('Dark');for(const v of['overview','plan/bills','plan/whatif']){await pc.go(v);await wait(250);await pc.shot('pc-dark-'+v.replace('/','-'))}}
   ok('no page errors',!errors.length,errors.join('\n'));
 });

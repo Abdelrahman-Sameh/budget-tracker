@@ -26,8 +26,9 @@ await lab(pricesFile,shots,async({device,gh,ok,until,errors})=>{
   ok('touching the chart reads one day',(await ph.js(`document.querySelector('.pace .now').textContent`)).startsWith('1 ')&&(await ph.js(`document.querySelector('.pace .now').textContent`)).includes('102 EGP'),await ph.js(`document.querySelector('.pace .now').textContent`));
   await ph.js(`document.body.dispatchEvent(new PointerEvent('pointermove',{bubbles:true}))`);
   // the menu on the iPhone
-  ok('five tabs and a plus button, nothing covered',await ph.js(`(()=>{const n=[...document.querySelectorAll('nav a')].filter(a=>a.offsetParent||a.getClientRects().length),a=document.getElementById('add').getBoundingClientRect(),l=n.at(-1).getBoundingClientRect(),v=document.querySelector('nav').getBoundingClientRect();return n.length===5&&l.right<=a.left+1&&a.top>=v.top&&a.right<=390&&a.width>=44})()`));
-  await ph.go('activity');await ph.click('Trace');ok('Trace is inside Activity',await ph.see('Every change, newest first')&&await ph.js(`document.querySelector('nav [aria-current]').textContent`)==='Activity');
+  ok('four tabs with the plus button between them, nothing covered',await ph.js(`(()=>{const n=[...document.querySelectorAll('nav a')].map(a=>a.getBoundingClientRect()),a=document.getElementById('add').getBoundingClientRect(),v=document.querySelector('nav').getBoundingClientRect();return n.length===4&&n.every(r=>r.height>=44&&r.width>=44)&&n[1].right<=a.left+1&&n[2].left>=a.right-1&&a.top>=v.top&&a.width>=44})()`));
+  ok('the old addresses still work',await ph.js(`(async()=>{const out=[];for(const h of['trace','invest','overview','nonsense']){location.hash=h;await new Promise(r=>setTimeout(r,120));out.push(location.hash)}return out.join()})()`)==='#activity/history,#accounts,#home,#home');
+  await ph.go('activity');await ph.click('History');ok('the history is inside Activity',await ph.see('Every change, newest first')&&await ph.js(`document.querySelector('nav [aria-current]').textContent`)==='Activity');
   // the add form: number, tile, save
   await ph.go('overview');await ph.js(`document.getElementById('add').click()`);await wait(150);
   ok('the amount is ready to type',await ph.js(`document.activeElement.id`)==='i-amount');
@@ -83,10 +84,10 @@ await lab(pricesFile,shots,async({device,gh,ok,until,errors})=>{
   await scrolled(pc,'overview');await pc.js(`document.querySelector('nav a[href="#accounts"]').click()`);await wait(250);ok('a tab opens at its start',await pc.js(`scrollY===0&&!document.getElementById('v-accounts').hidden`));
   if(shots){await size(pc,1280,700,false);for(const m of['light','dark']){await pc.js(`theme.set('${m}')`);for(const v of['overview','plan/whatif']){await scrolled(pc,v);const r=await pc.raw('Page.captureScreenshot',{format:'png'});(await import('node:fs')).writeFileSync(shots+'/menu-'+m+'-'+v.replace('/','-')+'.png',Buffer.from(r.data,'base64'))}}}
   await size(ph,844,390,true);const side=await scrolled(ph,'overview');ok('iPhone sideways: the menu scrolls away',side.y>300&&side.bottom<0,JSON.stringify(side));
-  await size(ph,390,844,true);const up=await scrolled(ph,'plan/whatif');ok('iPhone: the bar stays at the bottom, the answer at the top',up.y>50&&up.bottom<0&&up.seen&&Math.abs(up.answer)<1.5,JSON.stringify(up));
+  await size(ph,390,844,true);const up=await scrolled(ph,'plan/whatif');ok('iPhone: the bar stays at the bottom, the title and the answer at the top',up.y>50&&Math.abs(up.top)<1&&up.seen&&Math.abs(up.answer-up.bottom)<1.5,JSON.stringify(up));
   // late Egyptian prices: silent for the usual gaps of GitHub, a warning after that
   for(const h of[11,13]){const at=new Date(Date.now()-h*36e5).toISOString();await pc.go('overview');await pc.js(`(()=>{const f=window.realFetch||=fetch;window.fetch=async(u,o)=>{const r=await f(u,o);return String(u).endsWith('prices.json')?new Response(JSON.stringify({...await r.json(),at:'${at}'})):r};return prices.refresh()})()`);await until(()=>pc.js(`prices.status().published==='${at}'`),'older prices');await wait(200);
-    ok('prices from '+h+' hours ago: '+(h>12?'a warning':'no warning'),(await pc.js(`document.querySelector('#v-overview').innerText`)).includes('GitHub is late')===h>12)}
+    ok('prices from '+h+' hours ago: '+(h>12?'a warning':'no warning'),(await pc.js(`document.querySelector('#v-home').innerText`)).includes('GitHub is late')===h>12)}
   // the reader of Egyptian prices: newer prices win, older ones don't, and without it the file of GitHub is used
   await pc.go('accounts');const at=ms=>new Date(Date.now()-ms).toISOString().replace(/\.\d+/,''),shop=()=>pc.js(`prices.egypt('G24')?.p`),bank=()=>pc.js(`prices.egypt('EUR')?.p`),fresh=async()=>{await pc.js('prices.refresh()');await wait(150)};
   const fileGold=await shop(),fileEur=await bank();gh.egypt={at:at(0),failed:[],v:{edBuy:[4321,at(6e4),'eDahab'],edSell:[4344,at(6e4),'eDahab'],bankEur:[43.21,at(0),'middle of 9 Egyptian banks']}};await fresh();

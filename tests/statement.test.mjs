@@ -35,7 +35,7 @@ await lab(pricesFile,shots,async({device,ok,until,errors})=>{
   const z=await ph.js(`byId('plan','zakat')`);ok('the Hijri day gives the next zakat day',z.hday===h.d&&z.hmonth===h.m&&z.start===null&&(await ph.js('zakatYears().next.date'))===goal,JSON.stringify(z));
   const g=plan(day(1),goal),end=now+23456+inn(g)-out(g),due=money(Math.ceil(end/40));ok('the Zakat page says what to expect',await ph.see('Expected on')&&await ph.see(due+' EGP'),due);
   await ph.click('See the statement, month by month');ok('the statement ends on that day',await ph.see('Expected zakat on')&&(await ph.js(`document.getElementById('z-to').value`))===goal&&(await ph.js(`document.querySelector('#z-out .worth').textContent`))===due+' EGP');
-  ok('the Zakat tab stays marked',(await ph.js(`document.querySelector('#v-plan .tabs [aria-current]').textContent`))==='Zakat');
+  ok('Back leads to Zakat',(await ph.js(`document.getElementById('back').getAttribute('href')`))==='#plan/zakat');
   ok('1 May 2027 is 24 Dhu al-Qida 1448',await ph.js(`showH(hijri('2027-05-01'))`)==='24 Dhu al-Qida 1448');
   // reading a month like a bank statement
   const m=T.slice(0,7);await ph.js(`document.querySelector('[data-act=zmonth][data-id="${m}"]').click()`);const txt=await ph.js(`document.querySelector('.stmt .lines').innerText`);

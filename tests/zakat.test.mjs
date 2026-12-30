@@ -51,7 +51,7 @@ await lab(pricesFile,shots,async({device,ok,until,errors})=>{
   // tomorrow: a reminder on Overview, and a word about the year before
   let y=await set(day(1));ok('tomorrow is announced',await ph.see('in 1 day'));ok('the last zakat day was before the entries, so it is mentioned, not claimed',await ph.see('it is still owed')&&await ph.js(`zakatYears().list.length===0`));
   await ph.go('overview');ok('Overview reminds you a week before',await ph.see('Zakat for '+y));await ph.go('plan/zakat');
-  await set(day(20));await ph.go('overview');ok('but not three weeks before',!(await ph.js(`document.querySelector('#v-overview').innerText`)).includes('Zakat for'));await ph.go('plan/zakat');
+  await set(day(20));await ph.go('overview');ok('but not three weeks before',!(await ph.js(`document.querySelector('#v-home').innerText`)).includes('Zakat for'));await ph.go('plan/zakat');
   // ten days ago: due, worked out with the balances of that day, not of today
   const due=day(-10);await ph.js(`store.write('tx'+'${day(-3)}'.slice(0,4),r=>{r.in={type:'income',amount:80000,acct:'Cash',date:'${day(-3)}',cat:null,payee:'Bonus',note:'',to:null,toAmount:null,log:[]}})`);
   y=await set(due);ok('due since that day',await ph.see(`Zakat for ${y}, due since`));let k=await ph.js('zakatYears().list[0]');ok('money that came later waits for next year',k.due===Math.ceil(all/40)&&(await z()).total===all+80000,[k.due,Math.ceil(all/40)]);

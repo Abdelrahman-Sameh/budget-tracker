@@ -35,7 +35,7 @@ const qty=(n,u)=>(hid?DOTS:nf(n,isGold(u)?3:2))+' '+uname(u);
 const LISTS=['accounts','prices','cats','recur','goals','rates','moves','plan'];
 const S={};LISTS.forEach(k=>S[k]=[]);
 const txParts={};
-let ready=false,view='overview',moreA=100,moreT=100;
+let ready=false,view='home',page='',moreA=100,moreT=100;
 const live=a=>a.filter(x=>!x.deleted);
 const allTx=()=>Object.values(txParts).flat();
 const txs=()=>live(allTx());
@@ -306,7 +306,7 @@ let toastT;
 function toast(msg,done){
   clearTimeout(toastT);const t=$('toast');t.textContent='';
   const s=document.createElement('span');s.textContent=msg;t.append(s);
-  if(done?.length){const b=document.createElement('button');b.textContent='Undo';b.onclick=()=>run(async()=>{for(const x of [...done].reverse())await undo(x);toast('Undone. Trace keeps both steps.')});t.append(b)}
+  if(done?.length){const b=document.createElement('button');b.textContent='Undo';b.onclick=()=>run(async()=>{for(const x of [...done].reverse())await undo(x);toast('Undone. The history keeps both steps.')});t.append(b)}
   t.hidden=false;toastT=setTimeout(()=>t.hidden=true,8000);
 }
 const problem=e=>e?.message||'That did not save. Try again.';
@@ -449,10 +449,11 @@ function openForm(kind,rec){
     if(f.pick)return`<div class="pick-field" data-f="${f.n}" role="group" aria-labelledby="l-${f.n}"><span class="lab ${f.pick==='tabs'?'quiet':''}" id="l-${f.n}"></span>${e}<div class="${f.pick}">${f.o.filter(([k])=>k).map(([k,l])=>`<button type="button" data-act="pick" data-f="${f.n}" data-id="${esc(k)}">${f.pick==='tiles'?icon(l,f.n==='catI')+`<span>${esc(l)}</span>`:esc(l)}</button>`).join('')}</div></div>`;
     return`<label data-f="${f.n}" class="${f.half?'half':''}"><span class="lab"></span>${e}</label>`};
   $('form').className=d.quick?'quick-form':'';
-  $('form').innerHTML=`<h2 id="dlg-t">${esc(d.title(init))}</h2>`+d.fields(init).map(f=>field(f)+(d.preview&&f.n===(d.at||'toAmount')?'<p id="pre" class="pre" role="status"></p>':'')).join('')
+  $('form').innerHTML=`<div class="top"><button type="button" class="link" data-act="close">Cancel</button><h2 id="dlg-t">${esc(d.title(init))}</h2><button class="go" type="submit">Save</button></div>`+d.fields(init).map(f=>field(f)+(d.preview&&f.n===(d.at||'toAmount')?'<p id="pre" class="pre" role="status"></p>':'')).join('')
     +(d.quick?`<datalist id="payees">${[...new Set(newest(txs()).map(t=>t.payee).filter(Boolean))].slice(0,60).map(p=>`<option value="${esc(p)}">`).join('')}</datalist>`:'')
-    +`<p id="err" role="alert"></p><div class="row acts"><button class="go" type="submit">Save</button><button type="button" data-act="close">Cancel</button></div>${edit&&d.del?'<button type="button" class="link bad del" data-act="del">Delete</button>':''}`;
-  sync();if(!$('dlg').open)$('dlg').showModal();
+    +`<p id="err" role="alert"></p>${edit&&d.del?'<button type="button" class="link bad del" data-act="del">Delete</button>':''}`;
+  sync();if(!$('dlg').open)$('dlg').showModal();$('dlg').scrollTop=0;
+  [...$('form').elements].find(e=>e.name&&!e.disabled&&e.offsetParent)?.focus(); // the first field, not Cancel
 }
 const vals=()=>{const v={};for(const e of $('form').elements)if(e.name)v[e.name]=e.value;return v};
 function sync(){plain(syncForm);$('form').querySelectorAll('[data-act=pick]').forEach(b=>b.setAttribute('aria-pressed',$('i-'+b.dataset.f).value===b.dataset.id))}
@@ -603,7 +604,7 @@ document.addEventListener('keydown',e=>{const f=e.target.closest?.('.line'),s={A
 document.addEventListener('focusout',e=>{const f=e.target.closest?.('.line');if(f?.dataset.k)unhover(f)});
 const keys=a=>`<p class="keys">${a.map(([k,l])=>`<span><i class="${k}"></i>${l}</span>`).join('')}</p>`;
 const MONEY=[['gold','Gold'],['fx','Foreign currency'],['cash','Egyptian pounds']],SPEND=[['bill','Bills'],['ever','Everyday spending']];
-const lookPanel=()=>`<div class="head"><h2>Colours</h2></div><div class="tabs" role="group" aria-label="Colours">${[['auto','Same as device'],['light','Light'],['dark','Dark']].map(([k,l])=>`<button data-act="look" data-id="${k}" ${theme.mode===k?'aria-current="true"':''}>${l}</button>`).join('')}</div><p class="soft" style="margin-top:8px">Saved on this device only.</p>`;
+const lookPanel=()=>`<div class="head"><h2>Light or dark</h2></div><div class="tabs" role="group" aria-label="Colours">${[['auto','Same as device'],['light','Light'],['dark','Dark']].map(([k,l])=>`<button data-act="look" data-id="${k}" ${theme.mode===k?'aria-current="true"':''}>${l}</button>`).join('')}</div><p class="soft" style="margin-top:8px">Saved on this device only.</p>`;
 function devicePanel(){
   const i=store.info(),soon=i.expires&&(parseD(i.expires)-parseD(today()))/864e5<21;
   return`<div class="head"><h2>Your devices</h2></div><p>Saved, encrypted, in <b>${esc(i.repo)}</b> on GitHub.${i.expires?` <span class="${soon?'bad':''}">The key on this device ends on ${showD(i.expires)}.</span>`:''}</p>
@@ -611,7 +612,7 @@ function devicePanel(){
   <div class="row" style="margin-top:12px">${btn('setup','Copy setup code')}${btn('newkey','Replace GitHub key')}${btn('lock','Lock now')}${btn('forget','Remove from this device','','link bad')}</div>`}
 const V={
  start(){return`<div class="intro"><h2>Add what you own</h2><p class="soft">Import the file made from your Excel sheet, or add accounts one by one: cash, a bank account, euros, gold.</p><div class="row" style="margin-top:22px">${filePick('Import a file')}${btn('accounts','Add an account by hand')}</div></div>`},
- overview(){
+ home(){
   const w=worth(),eg=egyptWorth(),m=today().slice(0,7),sp=monthSum(m,'expense'),inc=monthSum(m,'income');
   const ol=outlook(),cl=costs(),parts=MONEY.filter(([k])=>w[k]>0),gross=parts.reduce((s,[k])=>s+w[k],0);
   const caps=live(S.cats).filter(c=>c.type==='expense'&&limitFor(c,m)>0),cap=caps.reduce((s,c)=>s+limitFor(c,m),0),used=caps.reduce((s,c)=>s+(sp.by[c._id]||0),0);
@@ -638,9 +639,9 @@ const V={
   <div class="col">${card(2,`<div class="head"><h2>Due in the next 7 days</h2></div>${due.length||zd?`<ul class="list">${zd}${due.map(dueRow).join('')}</ul>`:'<p>Nothing due.</p>'}`)}
   ${card(3,`<div class="head"><h2>Latest entries</h2><a href="#activity">See all</a></div>${days(latest,txs())||'<p>No entries yet.</p>'}`)}
   ${!cl.length?'':card(6,`<div class="head"><h2>Spending by month</h2></div>${chart([5,4,3,2,1,0].map(i=>{const k=addMonth(m,-i),x=between(cl,k+'-01',monthEnd(k));return[showM(k),[['bill',x.bill],['ever',x.ever]],x.total]}))}${keys(SPEND)}`)}</div></div>`},
- invest(){
+ invest(){ // the part of Accounts about gold and currency
   const g=gains(),as=live(S.accounts).filter(a=>a.unit!=='EGP'),tr=newest(txs()).filter(t=>t.type==='transfer'&&unitOf(t.acct)!==unitOf(t.to)),buys=tr.filter(t=>unitOf(t.to)!=='EGP'),sells=tr.filter(t=>unitOf(t.to)==='EGP');
-  return`<div class="head"><h2>Invest</h2><div class="row"><button class="go" data-act="buy">Buy</button>${btn('sell','Sell')}</div></div><p class="soft">Press Buy to see what your money gets today. It is recorded only when you press Save.</p>
+  return`<div class="head"><h2>Buy and sell</h2><div class="row"><button class="go" data-act="buy">Buy</button>${btn('sell','Sell')}</div></div><p class="soft">Press Buy to see what your money gets today. It is recorded only when you press Save.</p>
   <div class="head"><h2>What you hold</h2></div><ul class="list">${as.map(a=>{const x=g[a._id]||{},p=price(a.unit,today())??0,avg=x.known>1e-6?x.cost/x.known:null,gain=avg===null?null:x.known*p-x.cost,part=avg!==null&&x.known<x.q-1e-6;
    return`<li>${acctIcon(a)}<div class="main">${esc(a.name)}<div class="small">${esc(qty(balance(a),a.unit))}, now ${nf(p)} EGP each. ${avg===null?'What you paid is not recorded, so no gain is shown.':'You paid '+nf(avg)+' on average'+(part?' for '+esc(qty(x.known,a.unit))+' of it':'')+'.'}${Math.abs(x.sold||0)>=1?' Sales so far: '+signed(x.sold)+'.':''}</div></div><div class="end"><div class="amt">${egp(balance(a)*p)}${gain===null?'':`<div class="small ${gain<0?'bad':'up'}">${signed(gain)}${pct(gain,x.cost)}</div>`}</div>${btn('edit-accounts','Edit',a._id,'link')}</div></li>`}).join('')||'<li>Add a gold or currency account first.</li>'}</ul>
   <div class="head"><h2>Purchases</h2></div><ul class="list">${buys.map(t=>{const u=unitOf(t.to),paid=t.amount*(price(unitOf(t.acct),t.date)??0),now=t.toAmount*(price(u,today())??0),d=now-paid;
@@ -653,9 +654,15 @@ const V={
  accounts(){
   return`<div class="head"><h2>Accounts</h2>${btn('accounts','Add account')}</div><ul class="list">${live(S.accounts).map(a=>{const b=balance(a),p=price(a.unit,today());return`<li>${acctIcon(a)}<div class="main">${esc(a.name)}<div class="small">${esc(qty(b,a.unit))}${a.unit!=='EGP'&&p!==null?' at '+nf(p,3)+' EGP':''}${a.note?' · '+esc(a.note):''}</div></div><div class="end"><div class="amt">${p===null?'No price':egp(b*p)}</div><div class="row">${btn('count','Match balance',a._id,'link')}${btn('edit-accounts','Edit',a._id,'link')}</div></div></li>`}).join('')||'<li>No accounts yet.</li>'}</ul>
   ${livePanel()}<div class="head"><h2>Price history</h2>${btn('price','Add a price')}</div><p class="soft">Past months keep the price that applied then.</p><ul class="list" style="margin-top:12px">${live(S.prices).sort((a,b)=>(b.date+b.at).localeCompare(a.date+a.at)).slice(0,12).map(p=>`<li><div class="main">${esc(UNITS[p.unit]||p.unit)}<div class="small">${showD(p.date)}${p.source?', '+esc(p.source):''}</div></div><div class="amt">${nf(p.price)} EGP</div>${p.auto?'':btn('edit-prices','Edit',p._id,'link')}</li>`).join('')||'<li>No prices saved yet.</li>'}</ul>
-  ${lookPanel()}${devicePanel()}<div class="head"><h2>Backup</h2><div class="row"><button data-act="backup">Download backup</button>${filePick('Import a file')}</div></div><p class="soft">A backup is not encrypted, so keep it somewhere private. Importing adds missing records and never overwrites newer ones.</p>`}
+  ${V.invest()}`},
+ settings(){
+  const card=(n,h)=>`<div class="card" style="order:${n}">${h}</div>`;
+  return`<div class="two"><div class="col">${card(1,lookPanel())}${card(3,devicePanel())}</div>
+  <div class="col">${card(2,`<div class="head"><h2>Backup</h2></div><p class="soft">A backup is not encrypted, so keep it somewhere private. Importing adds missing records and never overwrites newer ones.</p><div class="row" style="margin-top:12px"><button data-act="backup">Download backup</button>${filePick('Import a file')}</div>`)}
+  ${card(4,'<div class="head"><h2>Entries for Excel</h2></div><p class="soft">A CSV file with all entries. It is not encrypted either.</p><div class="row" style="margin-top:12px"><button data-act="csv">Export CSV</button></div>')}
+  ${card(5,'<div class="head"><h2>Change history</h2></div><p class="soft">Every change with its time and device, and a way to undo it.</p><p style="margin-top:12px"><a class="btn" href="#activity/history">Open the history</a></p>')}</div></div>`}
 };
-let planTab='bills',per='day',span='month';
+let planTab='bills',per='month',span='month';
 const line=(l,a,c='')=>`<tr class="${c}"><th scope="row">${l}</th>${a.map(x=>`<td>${x}</td>`).join('')}</tr>`,cols=a=>`<thead><tr>${a.map((x,i)=>`<${i?'th scope="col"':'td'}>${x}</${i?'th':'td'}>`).join('')}</tr></thead>`,whole=n=>hid?DOTS:nf(Math.round(n),0);
 const recRow=x=>`<li><button class="entry" data-act="edit-recur" data-id="${esc(x._id)}">${icon(x.cat?cname(x.cat):x.name,x.type==='income')}<span class="main">${esc(x.name)}<span class="small">${dues(x,today()).length>1?dues(x,today()).length+' not recorded, since ':x.next<=today()?'Not recorded for ':'Next '}${showD(x.next)}${x.cat?', '+esc(cname(x.cat)):''}</span></span><span class="amt">${esc(qty(x.amount,unitOf(x.acct)||'EGP'))}</span></button></li>`;
 const left=x=>`<span class="${x.total<0?'bad':''}">${about(x.total)}</span><div class="small ${x.cash<0?'bad':''}">${about(x.cash)}</div>`,THEN='Total then<div class="small">pounds part</div>';
@@ -682,17 +689,12 @@ const P={
   const t=today(),m=t.slice(0,7),list=costs(),o=outlook(),yb=yearly('expense'),yi=yearly('income'),any=live(S.recur).length>0;
   const block=(title,every,rows,sum)=>`<div class="every"><div class="title"><h3>${title}</h3><div class="row">${rows.length?`<span class="amt">${sum}</span>`:'<span class="small">None yet</span>'}<button class="link" data-act="recur" data-id="${every}" aria-label="Add: ${title}">Add</button></div></div>${rows.length?`<ul class="list">${rows.map(recRow).join('')}</ul>`:''}</div>`;
   const group=(k,title)=>{const a=recur('expense',k);return k==='workday'&&!a.length?'':block(title,k,a,egp(a.reduce((n,x)=>n+recEgp(x),0))+' a '+EVERY[k][1])},inc=recur('income');
-  const bars={day:()=>Array.from({length:14},(_,i)=>{const d=plusDays(t,i-13);return[String(parseD(d).getDate()),d,d]}),week:()=>Array.from({length:8},(_,i)=>{const b=plusDays(t,(i-7)*7);return[showD(plusDays(b,-6)).slice(0,-5),plusDays(b,-6),b]}),month:()=>Array.from({length:6},(_,i)=>{const k=addMonth(m,i-5);return[showM(k),k+'-01',monthEnd(k)]})}[per]();
-  const used=[['Today',t],['Last 7 days',plusDays(t,-6)],['This month',m+'-01'],['This year',t.slice(0,4)+'-01-01']].map(([l,a])=>[l,between(list,a,t)]);
   const x=o.cols,num2=k=>x.map(c=>whole(c[k]));
   return`<div class="cols"><div><div class="head"><h2>Bills and repeating income</h2></div>${any?'<p class="hint">Tap a bill to change it.</p>':''}${group('day','Daily bills')}${group('workday','Working day bills')}${group('week','Weekly bills')}${group('month','Monthly bills')}${group('year','Yearly bills')}${yb?`<p class="all"><span>All planned bills</span><span class="amt">${egp(yb/12)} a month</span></p>`:''}${block('Income','income',inc,egp(yi/12)+' a month')}</div>
   <div><div class="head"><h2>What they add up to, in EGP</h2></div>${any?`<table>${cols(['','Bills','Income','Left over'])}<tbody>${[['A day',365.25],['A week',365.25/7],['A month',12],['A year',1]].map(([l,n])=>line(l,[whole(yb/n),whole(yi/n),whole((yi-yb)/n)],l==='A month'?'sum':'')).join('')}</tbody></table>`:'<p>Add a bill, and the app shows what all of them cost a day, a week, a month and a year.</p>'}
   <div class="head"><h2>What to expect, in EGP</h2></div>${o.any?`<table>${cols(['','This month','Next month'])}<tbody>${line('Already spent',[whole(x[0].spent),whole(0)])}${line('Bills to come',num2('bills'))}${line('Everyday spending to come',num2('ever'))}${line('Expected spending',num2('total'),'sum')}${line('Income to come',num2('inn'))}${line('Pounds left at the end',x.map(c=>`<span class="${c.cash<0?'bad':''}">${about(c.cash)}</span>`),'sum')}</tbody></table>`:''}
   <p class="soft" style="margin-top:10px">${o.e.perDay!==null?`Everyday spending is about ${egp(o.e.perDay)} a day, from your last ${o.e.days} days of entries. This is an estimate.`:`Everyday spending can be predicted after 14 days of entries. You have ${o.e.days} so far${o.any?', so only bills are counted here':''}.`}</p></div></div>
-  ${any?`<div class="card">${aheadCard()}</div>`:''}
-  <div class="card"><div class="head"><h2>What you really spent</h2><div class="tabs" role="group" aria-label="Show spending by">${[['day','Daily'],['week','Weekly'],['month','Monthly']].map(([k,l])=>`<button data-act="per" data-id="${k}" ${per===k?'aria-current="true"':''}>${l}</button>`).join('')}</div></div>
-  ${list.length?`${chart(bars.map(([l,a,b])=>{const y=between(list,a,b);return[l,[['bill',y.bill],['ever',y.ever]],y.total]}))}${keys(SPEND)}
-  <table style="margin-top:18px">${cols(['EGP','Bills','Everyday','Total'])}<tbody>${used.map(([l,y])=>line(l,[whole(y.bill),whole(y.ever),`<b>${whole(y.total)}</b>`])).join('')}</tbody></table>`:'<p>No spending recorded yet.</p>'}</div>`},
+  ${any?`<div class="card">${aheadCard()}</div>`:''}`},
  limits(){
   const m=today().slice(0,7),sp=monthSum(m,'expense'),list=costs(),used=c=>sp.by[c._id]||0,over=c=>limitFor(c,m)>0&&used(c)>limitFor(c,m),cs=live(S.cats).sort((a,b)=>a.type.localeCompare(b.type)||over(b)-over(a)||used(b)-used(a)||a.name.localeCompare(b.name));
   return`<div class="card"><div class="head"><h2>Monthly limits</h2><div class="row">${cs.length?'':btn('starter','Add common categories')}${btn('cats','Add category')}</div></div>${cs.length?'<p class="hint">Tap a category to set or change its limit.</p>':''}
@@ -849,6 +851,15 @@ function traces(){
   return out.sort((a,b)=>b.e.t.localeCompare(a.e.t));
 }
 const rname=(k,r)=>k==='tx'?(r.payee||{expense:'Spending',income:'Income',transfer:'Transfer',adjust:'Correction'}[r.type])+' '+qty(r.amount,unitOf(r.acct)||'EGP'):k==='prices'||k==='rates'?UNITS[r.unit]+' price':k==='moves'?'planned move':k==='plan'?r._id==='sim'?'what-if changes':r._id==='zakat'?'zakat settings':r.y?'zakat for '+r.y:'division of money':r.name;
+// Activity, Summary: what was really spent, by day, week or month.
+function summary(){
+  const t=today(),m=t.slice(0,7),list=costs();
+  const bars={day:()=>Array.from({length:14},(_,i)=>{const d=plusDays(t,i-13);return[String(parseD(d).getDate()),d,d]}),week:()=>Array.from({length:8},(_,i)=>{const b=plusDays(t,(i-7)*7);return[showD(plusDays(b,-6)).slice(0,-5),plusDays(b,-6),b]}),month:()=>Array.from({length:6},(_,i)=>{const k=addMonth(m,i-5);return[showM(k),k+'-01',monthEnd(k)]})}[per]();
+  const used=[['Today',t],['Last 7 days',plusDays(t,-6)],['This month',m+'-01'],['This year',t.slice(0,4)+'-01-01']].map(([l,a])=>[l,between(list,a,t)]);
+  return`<div class="card"><div class="head"><h2>What you really spent</h2><div class="tabs" role="group" aria-label="Show spending by">${[['day','Daily'],['week','Weekly'],['month','Monthly']].map(([k,l])=>`<button data-act="per" data-id="${k}" ${per===k?'aria-current="true"':''}>${l}</button>`).join('')}</div></div>
+  ${list.length?`${chart(bars.map(([l,a,b])=>{const y=between(list,a,b);return[l,[['bill',y.bill],['ever',y.ever]],y.total]}))}${keys(SPEND)}
+  <table style="margin-top:18px">${cols(['EGP','Bills','Everyday','Total'])}<tbody>${used.map(([l,y])=>line(l,[whole(y.bill),whole(y.ever),`<b>${whole(y.total)}</b>`])).join('')}</tbody></table>`:'<p>No spending recorded yet.</p>'}</div>`
+}
 function drawActivity(){
   const q=$('f-q').value.trim().toLowerCase(),ty=$('f-type').value,ac=$('f-acct').value,mo=$('f-month').value,ca=$('f-cat').value;
   const a=newest(txs()).filter(t=>(!ty||t.type===ty)&&(!ac||t.acct===ac||t.to===ac)&&(!ca||(ca==='none'?!t.cat&&(t.type==='expense'||t.type==='income'):t.cat===ca))&&(!mo||t.date.startsWith(mo))&&(!q||[t.payee,t.note,cname(t.cat),aname(t.acct)].join(' ').toLowerCase().includes(q)));
@@ -865,23 +876,52 @@ function drawTrace(){
 }
 function draw(){
   if(!opened)return;
-  const any=live(S.accounts).length>0||(S.accounts.length>0&&(view==='trace'||view==='accounts'));
+  const any=live(S.accounts).length>0||view==='settings'||(S.accounts.length>0&&(page==='history'||view==='accounts'));
   const v=!any&&!ready?null:any?view:'start';
-  ['start','overview','activity','invest','plan','accounts','trace'].forEach(k=>$('v-'+k).hidden=k!==v);
-  document.querySelectorAll('nav a').forEach(a=>a.hash==='#'+view||a.classList.contains('both')&&view==='trace'?a.setAttribute('aria-current','page'):a.removeAttribute('aria-current'));
-  $('add').hidden=!live(S.accounts).length;$('add').classList.toggle('dup',v==='overview'||v==='invest'); // those two have their own buttons on a wide screen
+  ['start','home','activity','accounts','plan','settings'].forEach(k=>$('v-'+k).hidden=k!==v);
+  document.querySelectorAll('nav a,#gear').forEach(a=>a.hash==='#'+view?a.setAttribute('aria-current','page'):a.removeAttribute('aria-current'));
+  const w=where();$('title').textContent=v==='start'?'Welcome':w.title;document.title=w.title+' - Budget Tracker';$('app').classList.toggle('sub',!!w.up);$('back').hidden=!w.up;if(w.up){$('back').href='#'+w.up[0];$('back').setAttribute('aria-label','Back to '+w.up[1]);$('back').title='Back to '+w.up[1]}
+  $('add').hidden=!live(S.accounts).length;
   $('hide').setAttribute('aria-pressed',hid);$('hide').setAttribute('aria-label',hid?'Show amounts':'Hide amounts');
   if(!v)return;
-  if(v==='activity'){const s=$('f-acct'),o=s.value;s.innerHTML='<option value="">All accounts</option>'+acctOpts().map(([i,l])=>`<option value="${esc(i)}">${esc(l)}</option>`).join('');s.value=o;if(s.selectedIndex<0)s.value='';const c=$('f-cat'),k=c.value;c.innerHTML='<option value="">All categories</option><option value="none">Uncategorised</option>'+live(S.cats).map(x=>`<option value="${esc(x._id)}">${esc(x.name)}</option>`).join('');c.value=k;if(c.selectedIndex<0)c.value='';if(want){for(const i of['f-q','f-type','f-acct'])$(i).value='';c.value=want.cat;$('f-month').value=want.month;want=null}drawActivity()}
-  else if(v==='trace')drawTrace();
+  if(v==='activity')document.querySelectorAll('#a-tabs a').forEach(a=>{const k=a.hash.split('/')[1]||'entries',on=k===(page||'entries');$('a-'+k).hidden=!on;on?a.setAttribute('aria-current','page'):a.removeAttribute('aria-current')});
+  if(v==='activity'&&page==='history')drawTrace();
+  else if(v==='activity'&&page==='summary')paint($('a-summary'),summary());
+  else if(v==='activity'){const s=$('f-acct'),o=s.value;s.innerHTML='<option value="">All accounts</option>'+acctOpts().map(([i,l])=>`<option value="${esc(i)}">${esc(l)}</option>`).join('');s.value=o;if(s.selectedIndex<0)s.value='';const c=$('f-cat'),k=c.value;c.innerHTML='<option value="">All categories</option><option value="none">Uncategorised</option>'+live(S.cats).map(x=>`<option value="${esc(x._id)}">${esc(x.name)}</option>`).join('');c.value=k;if(c.selectedIndex<0)c.value='';if(want){for(const i of['f-q','f-type','f-acct'])$(i).value='';c.value=want.cat;$('f-month').value=want.month;want=null}drawActivity()}
   else if(v==='plan'&&planTab==='whatif'&&$('s-out')&&document.activeElement?.closest('#sim'))drawSim(); // someone is typing there
   else if(v==='plan'&&planTab==='statement'&&document.activeElement?.id==='z-to')$('z-out').innerHTML=zakatSheet(zDate()); // someone is choosing a date
-  else{const more=$('v-'+v).querySelector('details[open]');$('v-'+v).innerHTML=V[v]();if(more)$('v-'+v).querySelector('details')?.setAttribute('open','');if(v==='plan'&&planTab==='whatif')drawChanges()}
+  else{paint($('v-'+v),V[v]());if(v==='plan'&&planTab==='whatif')drawChanges()}
+}
+// Writes a part of the page, and only when it changed. What was open stays open, and the keyboard stays where it was.
+const painted=new WeakMap,spot=e=>e.id?'#'+CSS.escape(e.id):e.matches('a[href]')?`a[href="${CSS.escape(e.getAttribute('href'))}"]`:e.dataset.act?['act','id','i','f'].filter(k=>e.dataset[k]!==undefined).map(k=>`[data-${k}="${CSS.escape(e.dataset[k])}"]`).join(''):e.dataset.f?`[data-f="${e.dataset.f}"]`:null;
+function paint(el,h){
+  if(painted.get(el)===h&&el.firstChild)return;
+  const at=document.activeElement,key=el.contains(at)&&spot(at),more=el.querySelector('details[open]');
+  el.innerHTML=h;painted.set(el,h);
+  if(more)el.querySelector('details')?.setAttribute('open','');if(key)el.querySelector(key)?.focus({preventScroll:true});
+}
+// The name of the page, and where Back leads: nothing on the four sections themselves.
+const PLANS={bills:'Bills and salary',limits:'Spending limits',goals:'Goals',whatif:'What if',zakat:'Zakat',statement:'Zakat statement'};
+function where(){
+  if(view==='plan')return{title:PLANS[planTab],up:planTab==='statement'?['plan/zakat','Zakat']:null};
+  return{title:{home:'Home',activity:'Activity',accounts:'Accounts',settings:'Settings'}[view],up:view==='settings'?['home','Home']:null};
 }
 let want=null; // the category and month to show when Activity opens
 let queued=false;const redraw=()=>{if(!queued){queued=true;requestAnimationFrame(()=>{queued=false;draw()})}};
-function route(){const[h,t]=location.hash.slice(1).split('/');planTab=P[t]?t:'bills';if(planTab!=='statement')zTo='';view=['overview','activity','invest','plan','accounts','trace'].includes(h)?h:'overview';draw()}
-addEventListener('hashchange',()=>{route();scrollTo(0,0)});
+// Addresses of the version before, which may be saved as bookmarks.
+const OLD={'':'home',overview:'home',invest:'accounts',trace:'activity/history'};
+function route(){
+  let to=location.hash.slice(1),[h,t]=to.split('/');
+  const go=OLD[h]||(V[h]&&h!=='start'&&h!=='invest'||h==='activity'?null:'home');if(go){to=go;[h,t]=go.split('/');history.replaceState(history.state,'','#'+to)}
+  view=h;page=h==='activity'?(['summary','history'].includes(t)?t:''):'';planTab=P[t]?t:'bills';if(planTab!=='statement')zTo='';draw();
+}
+// Every page you visit has a number and remembers how far it was scrolled, so Back returns to the same place.
+history.scrollRestoration='manual';const places={};let place=history.state?.k||Date.now();history.replaceState({k:place},'');
+addEventListener('scroll',()=>{places[place]=scrollY},{passive:true});
+addEventListener('hashchange',()=>{
+  const back=history.state?.k;if(!back)history.replaceState({k:Date.now()},'');place=history.state.k;
+  route();scrollTo(0,back&&places[place]||0);if(!$('dlg').open)$('title').focus({preventScroll:true});
+});
 new ResizeObserver(([e])=>document.documentElement.style.setProperty('--head',e.target.offsetHeight+'px')).observe(document.querySelector('header')); // what stops below the menu needs its height
 ['f-q','f-type','f-acct','f-cat','f-month'].forEach(i=>$(i).addEventListener('input',()=>{moreA=100;drawActivity()}));
 ['t-q','t-kind'].forEach(i=>$(i).addEventListener('input',()=>{moreT=100;drawTrace()}));
@@ -903,6 +943,7 @@ async function record(id,all){
 }
 const flip=(k,id)=>run(async()=>{const a=zk()[k]||[],on=a.includes(id),r=await save('plan','zakat',{[k]:on?a.filter(x=>x!==id):[...a,id]});toast('Saved',r?[r]:[])});
 const A={
+ tomain:()=>$('title').focus(),
  rate:u=>{const x=rule(u);openForm('rates',{_id:u,unit:u,mode:x.mode,deduct:x.deduct})},
  refresh:()=>run(async()=>{toast('Checking prices…');await prices.refresh();await store.pull();toast('Prices checked')}),
  buy:()=>trade(false),sell:()=>trade(true),moves:()=>openForm('moves'),shares:()=>openForm('plan',shares()),
@@ -921,16 +962,16 @@ const A={
  price:id=>openForm('prices',id?{unit:id}:undefined),count:id=>openForm('count',byId('accounts',id)),
  'edit-tx':id=>openForm('tx',allTx().find(t=>t._id===id)),'edit-moves':id=>openForm('moves',byId('moves',id)),
  close,
- del:()=>run(async()=>{const f=form,r=await save(findCol(f.kind,f.id),f.id,{deleted:true},'Deleted');close();if(r)toast('Deleted. It stays in Trace.',[r])}),
+ del:()=>run(async()=>{const f=form,r=await save(findCol(f.kind,f.id),f.id,{deleted:true},'Deleted');close();if(r)toast('Deleted. It stays in the history.',[r])}),
  undo:(id,b)=>{const x=shownT[b.dataset.i];run(async()=>{await undo({col:x.col,id:x.r._id,e:x.e});toast('Undone')})},
  moreA:()=>{moreA+=200;drawActivity()},moreT:()=>{moreT+=200;drawTrace()},
  starter:()=>run(async()=>{const r=[];for(const[n,t]of[['Food','expense'],['Gas','expense'],['Transport','expense'],['Travel','expense'],['Rent and home','expense'],['Phone and internet','expense'],['Health','expense'],['Family','expense'],['Leisure','expense'],['Salary','income'],['Other income','income']])r.push(await save('cats','c-'+n.toLowerCase().replace(/\W+/g,'-'),{name:n,type:t,limits:{},deleted:false}));toast('Categories added',r.filter(Boolean))}),
  post:id=>run(()=>record(id,false)),postall:id=>run(()=>record(id,true)),
  skip:id=>run(async()=>{const r=byId('recur',id),x=await save('recur',id,{next:nextDue(r)},'Skipped');toast(r.name+' skipped',[x])}),
  pick:(id,b)=>{const s=$('i-'+b.dataset.f);s.value=s.value===id&&b.dataset.f!=='type'?'':id;form.guessed=false;sync()},
- hide:()=>{hid=!hid;remember('hide',hid?'1':'');['v-overview','v-invest','v-plan','v-accounts','activity','trace'].forEach(i=>$(i).textContent='');draw();if(view==='plan'&&planTab==='whatif')drawChanges()},
+ hide:()=>{hid=!hid;remember('hide',hid?'1':'');['v-home','v-plan','v-accounts','a-summary','activity','trace'].forEach(i=>$(i).textContent='');draw();if(view==='plan'&&planTab==='whatif')drawChanges()},
  cat:id=>{want={cat:id||'none',month:today().slice(0,7)};moreA=100;location.hash='activity'},
- mode:()=>{theme.set(theme.dark?'light':'dark');redraw()},look:k=>{theme.set(k);redraw()},per:k=>{per=k;redraw()},span:k=>{span=k;redraw()},
+ look:k=>{theme.set(k);redraw()},per:k=>{per=k;redraw()},span:k=>{span=k;redraw()},
  simadd:k=>{sim.list.push({k,v:'',at:0,down:false});sim.dirty=true;drawChanges();$('s-list').lastElementChild.querySelector('input').focus()},
  simdel:i=>{sim.list.splice(i,1);sim.dirty=true;drawChanges()},simclear:()=>{sim={ahead:sim.ahead,list:[],dirty:true};drawChanges()},
  simsave:()=>run(async()=>{const x=await save('plan','sim',{ahead:sim.ahead,list:sim.list,deleted:false});sim.dirty=false;drawChanges();toast('Changes saved. They open the same on your other devices.',x?[x]:[])}),
@@ -970,7 +1011,7 @@ function gate(step,found){
    new:()=>`<h2>Connect your private storage</h2><p class="soft">Your budget is encrypted on this device, then saved in a private GitHub repository that only you can open.</p>
     <label>Private repository<input id="g-repo" placeholder="yourname/budget-data" autocapitalize="none" autocorrect="off" spellcheck="false" autocomplete="off" required></label>
     <label>GitHub key<input id="g-key" type="password" autocomplete="off" required></label>${err}<div class="row"><button class="go">Continue</button><button type="button" class="link" data-act="gateCode">I have a setup code</button></div>`,
-   code:()=>`<h2>Use a setup code</h2><p class="soft">On the device that already works, open Accounts and press Copy setup code.</p><label>Setup code<input id="g-text" autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false" required></label>${code('Passcode','g-code','current-password')}${stay}${err}<div class="row"><button class="go">Connect</button><button type="button" class="link" data-act="gateNew">Back</button></div>`,
+   code:()=>`<h2>Use a setup code</h2><p class="soft">On the device that already works, open Settings (the gear) and press Copy setup code.</p><label>Setup code<input id="g-text" autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false" required></label>${code('Passcode','g-code','current-password')}${stay}${err}<div class="row"><button class="go">Connect</button><button type="button" class="link" data-act="gateNew">Back</button></div>`,
    pass:()=>found==='existing'?`<h2>Enter your passcode</h2><p class="soft">This repository already holds your budget.</p>${code('Passcode','g-code','current-password')}${stay}${err}<div class="row"><button class="go">Open</button></div>`
     :`<h2>Choose a passcode</h2><p>Use at least 8 characters; a few words are best. <b>Nobody can reset it.</b> If you forget it, the saved budget cannot be opened, so write it down somewhere safe.</p>${code('Passcode','g-code','new-password')}${code('Type it again','g-again','new-password')}${stay}${err}<div class="row"><button class="go">Create my budget</button></div>`
   })[step]()+'</form>';
