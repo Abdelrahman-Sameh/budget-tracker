@@ -19,14 +19,14 @@ You need a GitHub account.
 4. Create a [fine-grained key](https://github.com/settings/personal-access-tokens/new) for that private repository only, with **Contents: Read and write**.
 5. Open your website, type the name of the private repository, paste the key and choose a passcode.
 
-To add a phone, open **Accounts** on the first device, press **Copy setup code**, and send it to yourself. On the phone, add the website to the Home Screen, open it from the new icon and choose **I have a setup code**.
+To add a phone, open **Settings** (the gear) on the first device, press **Copy setup code**, and send it to yourself. On the phone, add the website to the Home Screen, open it from the new icon and choose **I have a setup code**.
 
 ## Use it
-- **Overview** shows your total, and **+** records spending or income.
-- **Invest** is for buying and selling gold or currency.
-- **Plan** has bills, "What if", limits, goals and zakat.
-- **Activity** lists every entry, and every change can be traced and undone.
-- **Accounts > Download backup** saves a copy. That file is not encrypted.
+- **Home** shows your total, what is to do and this month. **+** records spending or income.
+- **Activity** lists every entry. **History** there shows every change, and can undo it.
+- **Accounts** shows each account at a cautious price and at Egyptian prices, and is for buying and selling.
+- **Plan** has bills, limits, goals, "What if" and zakat.
+- **Settings > Download backup** saves a copy. That file is not encrypted.
 
 ## Try it and test it
 Needs Node 22 or newer. The tests also need Python 3 and Microsoft Edge on Windows.

@@ -451,7 +451,7 @@ const F={
  zyear:{title:v=>'Zakat for '+v.y,at:'gram',init:x=>({...x,gram:String(round(zakatPrice('G21')||0,2)||'')}),
   fields:()=>[{n:'gram',l:'Announced price of one gram of 21K gold, without workmanship, in EGP',num:1}],
   preview:v=>{const g=num(v.gram);if(!(g>0))return'Type the price of a gram to work it out.';const x=zakatOf(v.date,g);return`Counted on ${showD(v.date)}: <b>${egp(x.total)}</b>${x.own?`, without ${egp(x.young)} saved from the last 12 salaries`:''}<br>Minimum: ${egp(x.min)}<br>${x.due?`Zakat${x.due>x.plain?' with the margin':''}: <b>${egp(x.due)}</b>`:'Below the minimum, so nothing is due.'}`},
-  save:async(v,id,init)=>{const g=pos(v.gram,'The price','gram'),x=zakatOf(init.date,g);need(x.ok,'A price is missing. Add it in Accounts first.');
+  save:async(v,id,init)=>{const g=pos(v.gram,'The price','gram'),x=zakatOf(init.date,g);need(x.ok,'A price is missing. Add it in Accounts, Prices first.');
    return[await save('plan','zakat-'+init.y,{y:init.y,date:init.date,gram:g,total:Math.round(x.total),min:Math.round(x.min),young:x.own?x.young:0,due:x.due,deleted:false})]}},
  newkey:{title:()=>'Paste a new GitHub key',init:()=>({}),fields:()=>[{n:'key',l:'GitHub key',t:'password'}],save:async v=>{need(v.key.trim(),'Paste the key first.','key');await store.newToken(v.key);setTimeout(()=>toast('New key saved on this device'));return[]}},
  goals:{title:v=>v._edit?'Edit goal':'Add goal',del:1,init:r=>r||{acct:''},
@@ -584,7 +584,7 @@ const PIC={money:'M3 6.5h18v11H3zM12 14.5a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5zM6
 const known=name=>ICONS.find(([r])=>r.test(name));
 const hue=(name,income)=>{const x=known(name);if(x)return x[2];if(income)return 155;return name?[...name].reduce((n,c)=>(n*31+c.codePointAt(0))%360,7):undefined};
 const tint=(name,income)=>{const h=hue(name,income);return h===undefined?'':` c" style="--h:${h}`}; // goes inside a class attribute
-// An account shows the colour its money has on Overview.
+// An account shows the colour its money has on Home.
 const acctIcon=a=>`<span class="ic box-${group(a.unit)}">${isGold(a.unit)?'Au':{EGP:'E£',EUR:'€',USD:'$',GBP:'£'}[a.unit]||a.unit.slice(0,2)}</span>`;
 const kindIcon=k=>{const u=[...new Set(live(S.accounts).filter(a=>group(a.unit)===k&&balance(a)>0).map(a=>a.unit))];return`<span class="ic box-${k}">${k==='gold'?'Au':k==='cash'?'E£':{EUR:'€',USD:'$',GBP:'£'}[u.length===1&&u[0]]||'€$'}</span>`};
 const unit=s=>s.replace(/ EGP$/,' <small>EGP</small>'); // the number is what counts
@@ -748,7 +748,7 @@ function aheadCard(){
   <table style="margin-top:10px">${cols(['','Planned bills','Planned income',THEN])}<tbody>${a.map((x,i)=>line(name(x.date,i),[whole(x.bills),whole(x.inn),left(x)])).join('')}${line('All '+n+' '+span+'s',[whole(sum('bills')),whole(sum('inn')),left(a.at(-1))],'sum')}</tbody></table>
   ${recur('income').length?'':'<p class="soft" style="margin-top:10px">No income is planned, so the total only goes down. Add your salary beside Income.</p>'}`;
 }
-// The same on Overview, in three lines.
+// The same on Plan, in three lines.
 function aheadShort(){
   const t=today(),a=planned([t,plusDays(t,7),plusMonths(t,1),plusMonths(t,12)]);let b=0;
   return`<div class="head"><h2>Planned bills, in EGP</h2><a href="#plan/bills">See all</a></div><table>${cols(['','Bills',THEN])}<tbody>${a.map((x,i)=>line(['Next 7 days','Next month','Next year'][i],[whole(b+=x.bills),left(x)])).join('')}</tbody></table><p class="soft" style="margin-top:8px">${recur('income').length?'After planned bills and income':'After planned bills'}, recorded or not.${late()}</p>`;
@@ -798,7 +798,7 @@ P.zakat=()=>{
   const x=zakatOf(),ys=zakatYears(),z=zk(),t=today(),cur=ys?.list[0]?.y===ys?.last.y?ys?.list[0]:null,open=cur&&!cur.x,owe=cur?.x&&cur.left>0?cur:null,o=open?zakatOf(cur.date):x;
   const long=d=>parseD(d).toLocaleDateString('en-GB',{weekday:'long',day:'numeric',month:'long',year:'numeric'}),n=ys?daysTo(t,ys.next.date):0,late=d=>[d,ys.first,ys.from].sort()[2];
   const dip=ys&&(open?zakatDip(late(zDay(cur.y-1)),cur.date):zakatDip(late(ys.last.date),t)),gold=prices.top('G24'),notes=[];
-  if(!x.ok)notes.push('A price is missing, so zakat cannot be worked out. Add it in Accounts.');
+  if(!x.ok)notes.push('A price is missing, so zakat cannot be worked out. Add it in Accounts, Prices.');
   if(dip)notes.push(`By your entries, your savings were below the minimum on ${showD(dip)}. The year then starts again on the day they reach it, so check your zakat day.`);
   if(x.ok&&Math.abs(o.total/o.min-1)<.1)notes.push('Your savings are close to the minimum. Check the price of gold on your zakat day.');
   if(x.ok&&['G24',...x.rows.filter(r=>r.on).map(r=>r.a.unit)].some(u=>u!=='EGP'&&!prices.top(isGold(u)?'G24':u)))notes.push('No price source answered, so the last saved price is used. It is the cautious one and may be too low for zakat, so check it before you save.');
@@ -839,7 +839,7 @@ function zakatLines(x,paid=0){
 const zakatOther=x=>`<div class="other"><p>${x.own?`<b>If everything is counted: ${egp(x.full)}.</b> Dar al-Ifta and Al-Azhar count what you saved during the year too.`:x.young?`<b>If what you saved from the last 12 salaries waits a year: ${egp(x.less)}.</b> Other schools allow this. Dar al-Ifta and Al-Azhar count it now.`:'Everything is counted, also what you saved from your salary during the year.'}</p>${x.own&&!zk().used?`<p>${NOSPEND}</p>`:''}${btn('zsal','Salary and margin','','link')}</div>`;
 function zakatSheet(to){
   const s=zakatStatement(to),t=today(),m=t.slice(0,7),paid=s.paid,pay=recur('income').length;
-  if(!s.ok)return'<p>A price is missing, so zakat cannot be worked out. Add it in Accounts.</p>';
+  if(!s.ok)return'<p>A price is missing, so zakat cannot be worked out. Add it in Accounts, Prices.</p>';
   const name=k=>parseD(k).toLocaleDateString('en-GB',{month:'short',year:'numeric'}),sg=v=>(v<0?'−':'+')+whole(Math.abs(v));
   const row=k=>{const open=zOpen.has(k.m);return line(`<button class="link" data-act="zmonth" data-id="${k.m}" aria-expanded="${open}"><b>${name(k.m)}</b><span class="small">${k.m<m?'Recorded':k.m===m?'So far, and planned':'Planned'}</span></button>`,[whole(k.inn),whole(k.out),`<b>${whole(k.end)}</b>`])
     +(open?`<tr class="lines"><td colspan="4"><ul class="list">${k.lines.map(l=>`<li><div class="main">${esc(l.name)}<div class="small">${[showD(l.date).slice(0,-5),l.note].filter(Boolean).map(esc).join('. ')}</div></div><div class="amt">${sg(l.v)}<div class="small">${whole(l.left)}</div></div></li>`).join('')||'<li>Nothing recorded or planned.</li>'}</ul></td></tr>`:'')};
@@ -854,7 +854,7 @@ function zakatSheet(to){
 }
 document.addEventListener('change',e=>{if(e.target.id!=='z-to')return;const v=e.target.value,ok=v>=zMin()&&v<=zMax();
   $('z-msg').textContent=ok?'You can try another date here. Your zakat day stays as it is.':`Choose a date from ${showD(zMin())} to ${showD(zMax())}.`;if(ok){zTo=v===zakatGoal()?'':v;$('z-out').innerHTML=zakatSheet(v)}});
-// A line on Overview from a week before the zakat day until the zakat is paid.
+// A line on Home from a week before the zakat day until the zakat is paid.
 function zakatDue(){
   const ys=zakatYears();if(!ys)return'';const c=ys.list[0],n=zakatOf().due-ys.next.paid,x=c?.left>0?[c.y,'Due since '+showD(c.date),c.left]:ys.next.date<=plusDays(today(),7)&&n>0?[ys.next.y,'Due '+showD(ys.next.date),n]:null;
   return x?`<li class="do">${icon('Zakat')}<div class="main">Zakat for ${x[0]}<div class="small">${x[1]}</div></div><div class="amt">${egp(x[2])}</div><a class="btn" href="#plan/zakat">Open</a></li>`:'';
