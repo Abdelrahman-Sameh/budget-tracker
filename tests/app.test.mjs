@@ -26,7 +26,7 @@ await lab(pricesFile,shots,async({device,gh,ok,until,errors})=>{
   const R=JSON.parse(imp).records,held={EGP:0,EUR:0,G24:0};for(const[k,v]of Object.entries(R))if(k.startsWith('tx'))for(const t of v)held[R.accounts.find(x=>x._id===t.acct).unit]+=t.amount; // the import file must hold opening entries only
   const want=held.G24*q.g+held.EUR*q.e+held.EGP;ok('total matches the imported file',Math.abs(await total(pc)-want)<1.5,[await total(pc),want]);console.log('     total',Math.round(want));
   const eg=held.G24*P.edBuy[0]+held.EUR*P.bankEur[0]+held.EGP;ok('Egyptian value is right',Math.abs(await pc.js(`document.querySelector('.egypt b').textContent`).then(num)-eg)<1.5,eg);console.log('     at Egyptian prices',Math.round(eg));
-  ok('dollar is shown but not counted',await(async()=>{await pc.go('accounts');return pc.see('US dollar (USD)')})());
+  ok('dollar is shown but not counted',await(async()=>{await pc.go('accounts/prices');return pc.see('US dollar (USD)')})());
   // encrypted at GitHub
   const raw=Object.values(gh.blobs).map(b=>b.toString('latin1')).join('');
   ok('GitHub sees only scrambled data',![...R.accounts.map(x=>x.name),String(held.EGP),'amount','test-key','blue river'].some(x=>raw.includes(x))&&gh.puts.every(x=>/^Update \w+$/.test(x[1])),JSON.stringify(gh.puts));
@@ -40,11 +40,11 @@ await lab(pricesFile,shots,async({device,gh,ok,until,errors})=>{
   await ph.go('overview');await ph.go('accounts');await ph.click('Buy');await ph.fill({'i-amount':'50,000'});
   ok('preview of a purchase',Math.abs(num((await ph.js(`document.querySelector('#pre b').textContent`)).replace('24K',''))-50000/q.b)<0.002,await ph.js(`document.getElementById('pre').innerText`));
   await ph.fill({'i-toAmount':'7.60'});await ph.see('6,578.95');await ph.shot('2-dlg-buy');await ph.save();
-  await ph.go('invest');const loss=7.6*q.g-50000;await ph.see('7.6 g 24K for 50,000 EGP');
+  const gold=await ph.js(`store.list('accounts').find(x=>x.unit==='G24')._id`);await ph.go('account/'+gold);const loss=7.6*q.g-50000;await ph.see('7.6 g 24K for 50,000 EGP');
   ok('gain is right',(await ph.js(`document.getElementById('v-accounts').innerText`)).includes(Math.abs(Math.round(loss)).toLocaleString('en-US')),loss);
-  await pc.pull();await pc.go('invest');ok('PC receives it',await pc.see('7.6 g 24K for 50,000 EGP'));
+  await pc.pull();await pc.go('account/'+gold);ok('PC receives it',await pc.see('7.6 g 24K for 50,000 EGP'));
   // expense, trace, category total
-  await pc.go('overview');await pc.click('Expense');await pc.fill({'i-amount':'750','i-payee':'Fuel station'});
+  await pc.go('overview');await pc.click('#add');await pc.fill({'i-amount':'750','i-payee':'Fuel station'});
   await pc.js(`(()=>{const s=document.getElementById('i-catE');s.value=[...s.options].find(o=>o.text==='Gas').value})()`);await pc.save();
   await pc.go('activity');await pc.js(`(()=>{const s=document.getElementById('f-cat');s.value=[...s.options].find(o=>o.text==='Gas').value;s.dispatchEvent(new Event('input'))})()`);ok('spending on gas is added up',await pc.see('1 entry, 750 EGP spent'));
   // both devices save at the same moment
@@ -54,12 +54,12 @@ await lab(pricesFile,shots,async({device,gh,ok,until,errors})=>{
   // an old answer from GitHub must not bring back old data
   const before=Object.entries(gh.files).map(([name,sha])=>({name,sha,type:'file'}));await both(pc,'newest');gh.stale=before;await pc.pull();ok('ignores an outdated answer',await pc.js(`store.list('tx'+new Date().getFullYear()).some(x=>x._id==='newest')`));
   // two devices edit different fields of one record
-  await ph.pull();await pc.go('accounts');await pc.js(`document.querySelector('[data-act=edit-accounts]').click()`);
-  await ph.go('accounts');await ph.js(`document.querySelector('[data-act=edit-accounts]').click()`);await ph.fill({'i-note':'home safe'});await ph.save();
+  await ph.pull();await pc.go('account/'+gold);await pc.js(`document.querySelector('[data-act=edit-accounts]').click()`);
+  await ph.go('account/'+gold);await ph.js(`document.querySelector('[data-act=edit-accounts]').click()`);await ph.fill({'i-note':'home safe'});await ph.save();
   await pc.pull();await pc.fill({'i-name':'My gold'});await pc.save();
   const acc=await pc.js(`store.list('accounts').find(x=>x.name==='My gold')`);ok('edits of different fields both survive',acc?.note==='home safe',JSON.stringify(acc));
   // offline
-  gh.down=true;const had=await pc.js(`store.list('accounts').length`);await pc.go('overview');await pc.click('Income');await pc.fill({'i-amount':'99'});await pc.click('Save');
+  gh.down=true;const had=await pc.js(`store.list('accounts').length`);await pc.go('overview');await pc.click('#add');await pc.click('Income');await pc.fill({'i-amount':'99'});await pc.click('Save');
   ok('offline save says so and keeps the form',await pc.see('GitHub is not answering')&&await pc.js(`document.getElementById('dlg').open`));await pc.shot('3-dlg-offline');
   gh.down=false;await pc.save();ok('and works when back online',await pc.js(`store.list('tx'+new Date().getFullYear()).filter(x=>x.amount===99).length===1`));
   // missing files are an alarm, not an empty budget

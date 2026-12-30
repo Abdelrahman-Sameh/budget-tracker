@@ -16,7 +16,7 @@ await lab(pricesFile,shots,async({device,ok,until,errors})=>{
   const table=(d,n)=>d.js(`[...document.querySelectorAll('.view:not([hidden]) table')][${n}].innerText.split('\\n').map(r=>r.split('\\t').map(c=>c.trim()))`);
   const cells=async(d,n,label)=>{const r=await d.js(`[...[...document.querySelectorAll('.view:not([hidden]) table')][${n}].rows].filter(r=>r.cells[0].textContent===${JSON.stringify(label)}).map(r=>[...r.cells].slice(1).map(c=>c.firstChild.textContent))[0]`);return r.map(num)};
   // bills of every kind
-  await pc.go('plan');ok('no bills yet is explained',await pc.see('Add a bill, and the app shows'));
+  await pc.go('plan/bills');ok('no bills yet is explained',await pc.see('Add a bill, and the app shows'));
   const add=async(every,name,amount,next)=>{await pc.click(`[data-act=recur][data-id=${every}]`);const e=await pc.js(`document.getElementById('i-every').value+document.getElementById('i-type').value`);await pc.fill({'i-name':name,'i-amount':String(amount),'i-next':next});await pc.js(`document.getElementById('i-acct').value='cash'`);await pc.save();return e};
   ok('Add under Daily bills is already set to daily',await add('day','Lunch',100,day(-3))==='dayexpense');
   await add('week','Cleaner',350,day(2));await add('month','Rent',3000,day(5));await add('year','Insurance',12000,day(40));
@@ -33,35 +33,35 @@ await lab(pricesFile,shots,async({device,ok,until,errors})=>{
   const rents=new Set(Array.from({length:62},(_,k)=>clamp0(day(5),k))),pays=new Set(Array.from({length:62},(_,k)=>clamp0(day(3),k))),insures=new Set(Array.from({length:6},(_,k)=>clamp0(day(40),12*k)));
   const plan=(from,to,first)=>{let b=first?400:0,i=0;for(let n=1;day(n)<=to;n++){const d=day(n);if(d<=from)continue;b+=100+(n>=2&&(n-2)%7===0?350:0)+(rents.has(d)?3000:0)+(insures.has(d)?12000:0);if(pays.has(d))i+=20000}return{b,i}};
   const rows=()=>pc.js(`[...[...document.querySelectorAll('#v-plan .card')].find(c=>c.innerText.includes('Planned ahead')).querySelectorAll('tbody tr')].map(r=>[...r.cells].slice(1).map(c=>c.firstChild.textContent).concat(r.cells[3].querySelector('div').textContent))`).then(a=>a.map(r=>r.map(num)));
-  const own=100000+1000*Q.e+10*Q.g;await pc.go('activity');await pc.go('plan');
+  const own=100000+1000*Q.e+10*Q.g;await pc.go('activity');await pc.go('plan/bills');
   for(const[tab,n,end]of[['Weekly',8,i=>day(7*(i+1))],['Monthly',12,i=>{const d=new Date();return ymd(new Date(d.getFullYear(),d.getMonth()+i+1,0))}],['Yearly',5,i=>(new Date().getFullYear()+i)+'-12-31']]){
     await pc.js(`[...document.querySelectorAll('[data-act=span]')].find(b=>b.textContent==='${tab}').click()`);await wait(150);const a=await rows();let from=T,sb=0,si=0,good=a.length===n+1,why='';
     for(let i=0;i<n;i++){const w=plan(from,end(i),!i);from=end(i);sb+=w.b;si+=w.i;if(!(near(a[i][0],w.b)&&near(a[i][1],w.i)&&near(a[i][2],own+si-sb,51)&&near(a[i][3],100000+si-sb,51))){good=false;why||=JSON.stringify([i,a[i],w,own+si-sb])}}
     ok('planned ahead, '+tab.toLowerCase()+': bills, income and total',good&&near(a[n][0],sb)&&near(a[n][1],si),why+JSON.stringify(a[n]))}
   ok('says what is due but not recorded',await pc.see('This includes 400 EGP of bills already due but not recorded yet'));ok('all planned bills are added up',await pc.see('All planned bills')&&await pc.see(Math.round(yb/12).toLocaleString('en-US')+' EGP a month'));
-  await pc.go('overview');const o1=await cells(pc,0,'Next 7 days'),o2=await cells(pc,0,'Next year'),w7=plan(T,day(7),true),wy=plan(T,clamp0(T,12),true);ok('Overview shows planned bills and the total after them',near(o1[0],w7.b)&&near(o1[1],own+w7.i-w7.b,51)&&near(o2[0],wy.b)&&near(o2[1],own+wy.i-wy.b,51),JSON.stringify([o1,o2,w7,wy]));
+  await pc.go('plan');const o1=await cells(pc,1,'Next 7 days'),o2=await cells(pc,1,'Next year'),w7=plan(T,day(7),true),wy=plan(T,clamp0(T,12),true);ok('Plan shows planned bills and the total after them',near(o1[0],w7.b)&&near(o1[1],own+w7.i-w7.b,51)&&near(o2[0],wy.b)&&near(o2[1],own+wy.i-wy.b,51),JSON.stringify([o1,o2,w7,wy]));
   // missed days are recorded together
-  await pc.go('overview');await pc.see('4 not recorded, since');await pc.click('Record all 4');await pc.see('Lunch recorded 4 times');
+  await pc.go('overview');await pc.see('4 not recorded, since');await pc.click('Record all');await pc.see('Lunch recorded 4 times');
   const lunch=d=>d.js(`Array.from({length:3},(_,i)=>store.list('tx'+(new Date().getFullYear()-1+i))).flat().filter(t=>t.payee==='Lunch'&&!t.deleted).map(t=>t.date).sort()`);
   ok('one entry for each day',JSON.stringify(await lunch(pc))===JSON.stringify([-3,-2,-1,0].map(n=>day(n))),JSON.stringify(await lunch(pc)));
   ok('the next one is tomorrow',await pc.js(`store.list('recur').find(r=>r.name==='Lunch').next`)===day(1));
   ok('tomorrow is not shown as due today',!(await pc.js(`document.querySelector('#v-home').innerText`)).includes('Lunch\n'+'Due'));
   await pc.click('Undo');await pc.see('Undone');ok('undo takes all of them back',(await lunch(pc)).length===0&&await pc.js(`store.list('recur').find(r=>r.name==='Lunch').next`)===day(-3));
-  await pc.go('activity');await pc.go('overview');await pc.click('Record all 4');await pc.see('Lunch recorded 4 times');
+  await pc.go('activity');await pc.go('overview');await pc.click('Record all');await pc.see('Lunch recorded 4 times');
   // working days skip Friday and Saturday. Start at most 9 days back: 14 days of entries would already allow a prediction
   const thu=[...Array(7).keys()].map(i=>-3-i).find(n=>new Date(day(n)+'T12:00').getDay()===4);let work=0;for(let n=thu;n<=0;n++)if(new Date(day(n)+'T12:00').getDay()<5)work++;
   await pc.js(`store.write('recur',r=>{r.bus={name:'Bus',type:'expense',amount:20,acct:'cash',cat:null,every:'workday',next:'${day(thu)}',day:1,log:[]}})`);
-  await pc.see(work+' not recorded');await pc.click('Record all '+work);await pc.see('Bus recorded');
+  await pc.see(work+' not recorded');await pc.click('Record all');await pc.see('Bus recorded');
   ok('working days leave out Friday and Saturday',await pc.js(`store.list('tx'+new Date().getFullYear()).concat(store.list('tx'+(new Date().getFullYear()+1))).filter(t=>t.payee==='Bus').every(t=>new Date(t.date+'T12:00').getDay()<5)`));
   await pc.js(`store.write('recur',r=>{r.bus.deleted=true})`);
   // everyday spending needs two weeks of entries
-  await pc.go('plan');ok('says when it cannot predict yet',await pc.see('can be predicted after 14 days'));
+  await pc.go('plan/bills');ok('says when it cannot predict yet',await pc.see('can be predicted after 14 days'));
   await pc.js(`store.write('tx'+new Date().getFullYear(),r=>{for(let i=0;i<20;i++){const d=new Date();d.setDate(d.getDate()-i);r['e'+i]={type:'expense',amount:210,acct:'cash',date:d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0'),cat:'food',payee:'Shop',note:'',log:[]}}})`);
   await pc.see('Everyday spending is about 210 EGP a day');ok('everyday spending leaves out bills',true);
   const bus=20*work,spentAll=20*210+400+bus,cash0=100000-spentAll;
   await pc.go('activity/summary');const c7=await cells(pc,0,'Last 7 days');ok('last 7 days: bills and everyday are separate',near(c7[1],7*210)&&c7[0]>=400&&near(c7[2],c7[0]+c7[1]),JSON.stringify(c7));
   ok('today',JSON.stringify((await cells(pc,0,'Today')).slice(1,2))==='[210]');
-  await pc.go('plan');
+  await pc.go('plan/bills');
   // this month and next month, day by day
   const D=new Date(),end1=ymd(new Date(D.getFullYear(),D.getMonth()+1,0)),end2=ymd(new Date(D.getFullYear(),D.getMonth()+2,0));
   const clamp=(b,k)=>{const x=new Date(b+'T12:00'),l=new Date(x.getFullYear(),x.getMonth()+k+1,0);return ymd(new Date(l.getFullYear(),l.getMonth(),Math.min(x.getDate(),l.getDate())))};

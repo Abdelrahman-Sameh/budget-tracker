@@ -1,6 +1,6 @@
 // Opens the app without internet, and within about 3 seconds when the signal is weak.
 // Online, the newest version wins. A new version is used only when all its files have arrived, so old and new files never mix.
-const FILES=['./','app.js','theme.js','store.js','prices.js','manifest.json','icon.png','fonts/geist.woff2'],WAIT=3000;
+const FILES=['./','app.js','theme.js','store.js','prices.js','manifest.json','icon.png','icon-180.png','fonts/geist.woff2'],WAIT=3000;
 const put=async(name,set)=>{const c=await caches.open(name);await Promise.all(set.map(([f,r])=>c.put(f,r)))};
 async function download(){
   return Promise.all(FILES.map(async f=>{const r=await fetch(f,{cache:'no-cache'});if(!r.ok)throw Error(f+' '+r.status);return[f,new Response(await r.blob(),{headers:{'Content-Type':r.headers.get('Content-Type')||''}})]}));

@@ -147,6 +147,12 @@ window.store={
     await checkRepo();await mem.clear();await keep(stay);await begin();
   },
   async newToken(t){const was=token;token=t.trim();try{await checkRepo();await gh('GET',at('contents/data'))}catch(e){token=was;throw e}await keep(!!(await mem.get('key')));await pull()},
+  // One unfinished form, encrypted like the budget and only on this device. draft(x) keeps it, draft(null) forgets it, draft() reads it.
+  async draft(x){
+    if(x===null)return mem.del('draft');
+    if(x)return mem.set('draft',await seal(key,te.encode(JSON.stringify(x)),'budget1/draft'));
+    const b=await mem.get('draft');return b?JSON.parse(td.decode(await open(key,b,'budget1/draft'))):null;
+  },
   async lock(){await mem.del('key');location.reload()},
   async forget(){await mem.clear();location.reload()}
 };
