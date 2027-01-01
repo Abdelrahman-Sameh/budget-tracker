@@ -22,10 +22,10 @@ You need a GitHub account.
 To add a phone, open **Settings** (the gear) on the first device, press **Copy setup code**, and send it to yourself. On the phone, add the website to the Home Screen, open it from the new icon and choose **I have a setup code**.
 
 ## Use it
-- **Home** shows your total, what is to do and this month. **+** records spending or income.
+- **Home** shows your total, what is to do, what is left until your salary, and this month. **+** records spending, a bill or income.
 - **Activity** lists every entry. **History** there shows every change, and can undo it.
-- **Accounts** shows each account at a cautious price and at Egyptian prices, and is for buying and selling.
-- **Plan** has bills, limits, goals, "What if" and zakat.
+- **Accounts** shows each account at a cautious, a global and an Egyptian price, and is for buying and selling.
+- **Plan** has bills (also as calendar reminders), limits, goals, "What if" and zakat.
 - **Settings > Download backup** saves a copy. That file is not encrypted.
 
 ## Try it and test it

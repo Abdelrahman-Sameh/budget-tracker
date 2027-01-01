@@ -27,7 +27,8 @@ await lab(pricesFile,shots,async({device,gh,ok,until,errors})=>{
   const bank=90000-75-640;ok('the Egyptian total is all of them together',list.includes(n(bank+700*E.e+10*E.g+8*E.g*21/24)),n(bank+700*E.e+10*E.g+8*E.g*21/24));
   await a.go('account/g21');ok('the account page explains both prices',/Cautious price[\s\S]*In Egypt[\s\S]*gold shops pay/.test(await text('#v-accounts')));
   await a.js(`store.write('accounts',r=>{r.gbp={name:'Sterling',unit:'GBP',opening:50,openDate:'${day(-5)}',cost:null,note:'',log:[]}})`);await a.go('accounts');
-  ok('a currency without an Egyptian price says so',(await text('#v-accounts')).includes('No Egyptian price for'));await a.go('home');ok('and Home shows no Egyptian total then',!(await a.js(`!!document.querySelector('.egypt')`)));
+  const gl=await text('#v-accounts');ok('a currency without an Egyptian price says so, at the account and at the total',gl.split('No Egyptian price').length===2&&gl.includes('has no Egyptian price, so its global price is used'),gl);
+  await a.go('home');ok('and Home still compares, and says what it used',/has no Egyptian price, so its global price is used/.test(await text('#v-home'))&&await a.js(`!!document.querySelector('.egypt b')`));
   await a.js(`store.write('accounts',r=>{r.gbp.deleted=true})`);
 
   // filters can be seen and taken away
@@ -87,7 +88,7 @@ await lab(pricesFile,shots,async({device,gh,ok,until,errors})=>{
    for(let n;n=w.nextNode();){const e=n.parentElement;if(!n.data.trim()||!e.checkVisibility({checkVisibilityCSS:true})||!e.getClientRects().length||e.closest('.skip,script,style,option,[aria-hidden=true]'))continue;const s=getComputedStyle(e),b=under(e),f=mix(rgb(s.color),b),x=lum(f),y=lum(b),r=(Math.max(x,y)+.05)/(Math.min(x,y)+.05),big=parseFloat(s.fontSize)>=24||parseFloat(s.fontSize)>=18.66&&s.fontWeight>=700;if(r<(big?3:4.5))bad.add(n.data.trim().slice(0,30)+' '+r.toFixed(2))}
    for(const e of root.querySelectorAll('button,a,input,select')){if(!e.checkVisibility()||e.closest('.skip'))continue;const r=e.getBoundingClientRect();if(e.matches('button')&&r.height<43.5)bad.add('small: '+e.textContent.trim().slice(0,30)+' '+Math.round(r.height));if(!(e.innerText||e.textContent).trim()&&!e.ariaLabel&&!e.labels?.length&&!e.title)bad.add('no name: '+e.outerHTML.slice(0,80))}return[...bad]})()`);
   for(const mode of['light','dark']){await a.raw('Emulation.setEmulatedMedia',{features:[{name:'prefers-color-scheme',value:mode},{name:'prefers-reduced-motion',value:'reduce'}]});await wait(150);const bad=[];
-    for(const h of['home','activity','activity/summary','activity/history','accounts','account/g24','account/bank','accounts/prices','plan','plan/bills','plan/limits','plan/goals','plan/whatif','plan/zakat','settings']){await a.go(h);bad.push(...(await look()).map(x=>h+': '+x))}
+    for(const h of['home','activity','activity/summary','activity/history','accounts','account/g24','account/bank','bill/three','accounts/prices','plan','plan/bills','plan/limits','plan/goals','plan/whatif','plan/zakat','settings']){await a.go(h);bad.push(...(await look()).map(x=>h+': '+x))}
     await a.click('#add');await a.click('Save');await wait(150);bad.push(...(await look()).map(x=>'form: '+x));await a.click('Cancel');
     ok('every screen can be read and used in '+mode+' mode',!bad.length,bad.slice(0,25).join('\n     '))}
   ok('no page errors',!errors.length,errors.join(' | '));

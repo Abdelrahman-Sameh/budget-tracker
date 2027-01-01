@@ -91,7 +91,9 @@ section.view{padding-block:var(--s2) var(--s6)}
 .entry:hover{background:var(--raise)}
 .entry .main{flex:1;overflow-wrap:anywhere}.entry .main .small,.entry .amt .small{display:block}
 .entry .bar{display:block}.bar+.small{margin-top:5px}
-.entries>li{padding:0;display:block}
+.entries>li{padding:0;display:block;border-top:0}
+/* The line between rows starts at the text, not at the picture */
+.entries>li+li>.entry::before{content:'';position:absolute;top:0;inset-inline:var(--s2);height:1px;background:var(--line)}.entries>li+li>.entry:has(>.ic)::before{inset-inline-start:calc(38px + var(--s3) + var(--s2))}.entries .entry{position:relative}
 .chev{color:var(--soft);width:18px!important;height:18px!important;margin-inline-start:-4px}
 .day{display:flex;justify-content:space-between;gap:var(--s3);font:500 var(--t2) Geist,system-ui,sans-serif;color:var(--soft);padding:var(--s4) 0 var(--s1)}
 .day:first-child,.head+.day{padding-top:var(--s1)}
@@ -116,6 +118,8 @@ section.view{padding-block:var(--s2) var(--s6)}
 .stats{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:var(--s3) var(--s4);margin-top:var(--s4);padding-top:var(--s4);border-top:1px solid var(--line)}
 .stats .big{font-size:var(--t5);font-variant-numeric:tabular-nums}
 .both{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:var(--s4)}.both .big{font-size:clamp(22px,3vw,32px);font-variant-numeric:tabular-nums}
+.markets{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:var(--s3);margin-top:var(--s4);padding-top:var(--s4);border-top:1px solid var(--line)}.markets .small{display:block}.markets b{display:block;font-size:var(--t5);font-variant-numeric:tabular-nums;letter-spacing:-.01em}.markets+.small,.markets-none{margin-top:var(--s2)}
+.val{text-align:end;overflow-wrap:anywhere;max-width:62%}.compare td,.compare th{vertical-align:top}.worth small:first-child{margin-inline-end:4px}
 .pair{display:flex;gap:var(--s2);margin-top:var(--s4);max-width:420px}.pair>*{flex:1}
 .spent{font-size:32px}
 .bar{height:8px;background:var(--raise);border-radius:var(--r1);overflow:hidden;margin-top:6px}
@@ -186,7 +190,7 @@ dialog label input,dialog label select{margin-top:var(--s1);font-weight:400}
 .tiles [aria-pressed=true]{border-color:var(--ink);background:var(--raise);font-weight:600}
 .tiles [aria-pressed=true] .ic{background:var(--ink);color:var(--on)}
 .quick-form{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:0 var(--s3)}
-.quick-form>*{grid-column:1/-1}.quick-form>.half{grid-column:auto}
+.quick-form>*{grid-column:1/-1}#usual{margin-top:var(--s3)}#usual b{font-variant-numeric:tabular-nums}.fixit{justify-self:start;margin:var(--s3) 0 0 -10px}dialog>form>[data-act=moreform]{margin-top:var(--s3)}.quick-form>.half{grid-column:auto}
 .del{margin-top:var(--s3);justify-self:start}
 .pre{margin-top:var(--s4);padding:12px 14px;background:var(--bg);border-radius:var(--r2)}
 #toast{position:fixed;left:var(--gut);bottom:22px;max-width:min(520px,calc(100vw - 32px));background:var(--ink);color:var(--on);border-radius:var(--r2);padding:var(--s1) 6px var(--s1) 14px;display:flex;gap:10px;align-items:center;min-height:48px;z-index:5;box-shadow:var(--lift)}
@@ -232,7 +236,10 @@ summary{cursor:pointer;font-weight:600;padding:10px 0;min-height:44px}details .l
  #add{position:fixed;z-index:4;left:50%;margin:0 0 0 -26px;bottom:calc(5px + env(safe-area-inset-bottom,0px));width:52px;min-height:52px;padding:0;border-radius:var(--round)}
  #add span{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}#add svg{width:26px;height:26px}
  #toast{left:var(--s4);right:var(--s4);bottom:calc(76px + env(safe-area-inset-bottom,0px));justify-content:space-between}
- dialog{margin-top:max(12px,env(safe-area-inset-top,0px));padding-inline:var(--s4)}
+ /* A form is a sheet that comes up from below. It starts at the top, so the keyboard never covers the first fields. */
+ dialog{width:100%;max-width:none;height:auto;min-height:calc(100dvh - var(--gap));max-height:calc(100dvh - var(--gap));--gap:max(14px,calc(env(safe-area-inset-top,0px) + 6px));margin:var(--gap) 0 0;border-radius:22px 22px 0 0;padding:0 var(--s4) calc(24px + env(safe-area-inset-bottom,0px) + var(--kb,0px));overscroll-behavior:contain}
+ .top{padding-top:20px}.top::before{content:'';position:absolute;top:8px;left:50%;width:36px;height:5px;margin-left:-18px;border-radius:3px;background:var(--edge)}
+ #title{font-size:30px;letter-spacing:-.02em}.markets{gap:var(--s2)}.markets b{font-size:var(--t4)}
  .two,.cols,.cols3{grid-template-columns:minmax(0,1fr)}.col{display:contents}.col>:first-child{margin-top:var(--s4)}.home .col>:first-child{margin-top:0}.home .col>div:first-child>.head:first-child{margin-top:var(--s5)}.col>[style="order:1"]{margin-top:0}
  .card,.cols>div{padding-inline:var(--s4)}
  .pick-field .tabs button{font-size:var(--t2);padding:8px 1px}
@@ -246,8 +253,11 @@ summary{cursor:pointer;font-weight:600;padding:10px 0;min-height:44px}details .l
  .list>li.wrapm{flex-wrap:wrap}.wrapm .main{flex:1 1 50%}.wrapm>.row{flex:1 0 100%}
 }
 @media(max-width:760px) and (min-height:500px){#where,header{position:sticky;top:0;z-index:3;background:var(--bg)}html{--top:60px;scroll-padding-top:60px}}
-@media(max-width:350px){.cell .big,.stats .big{font-size:var(--t4)}.do .btn,.do>button:not(.round){padding-inline:10px;font-size:15px}}
-@media(prefers-reduced-motion:no-preference){button,.entry,.btn,nav a{transition:background-color var(--quick),opacity var(--quick)}dialog[open],#toast:not([hidden]){animation:in var(--quick)}@keyframes in{from{opacity:0}}}
+@media(max-width:350px){th,td{font-size:13.5px;padding-inline-start:5px}.cell .big,.stats .big{font-size:var(--t4)}.do .btn,.do>button:not(.round){padding-inline:10px;font-size:15px}}
+@media(prefers-reduced-motion:no-preference){button,.entry,.btn,nav a{transition:background-color var(--quick),opacity var(--quick)}dialog[open],#toast:not([hidden]){animation:in var(--quick)}@keyframes in{from{opacity:0}}
+ button:not(:disabled):active,.btn:active{transform:scale(.97)}button.entry:not(:disabled):active{transform:none;background:var(--raise)}button,.btn{transition:background-color var(--quick),opacity var(--quick),transform var(--quick)}
+ .bar i{transition:width .35s cubic-bezier(.2,.8,.2,1)}
+ @media(max-width:760px){dialog[open]{animation:sheet .32s cubic-bezier(.2,.85,.25,1)}dialog[open]::backdrop{animation:in .25s}@keyframes sheet{from{transform:translateY(60%)}}}}
 </style></head><body>
 <div class="wrap" id="gate" hidden></div>
 <div class="wrap" id="app" hidden>
@@ -266,7 +276,7 @@ summary{cursor:pointer;font-weight:600;padding:10px 0;min-height:44px}details .l
 <section class="view" id="v-activity" hidden>
  <div class="tabs" id="a-tabs" role="navigation" aria-label="Activity"><a href="#activity">Entries</a><a href="#activity/summary">Summary</a><a href="#activity/history">History</a></div>
  <div id="a-entries"><div class="find"><input id="f-q" type="search" placeholder="Search name, note, category" aria-label="Search entries" enterkeyhint="search"><button id="f-open" data-act="filters" aria-expanded="false" aria-controls="a-filters">Filter</button></div>
- <div class="filters" id="a-filters"><select id="f-type" aria-label="Type"><option value="">All types</option><option value="expense">Spending</option><option value="income">Income</option><option value="transfer">Transfers</option><option value="adjust">Corrections</option></select><select id="f-acct" aria-label="Account"></select><select id="f-cat" aria-label="Category"></select><input id="f-month" type="month" aria-label="Month"></div>
+ <div class="filters" id="a-filters"><select id="f-type" aria-label="Type"><option value="">All types</option><option value="expense">Spending</option><option value="bill">Bills</option><option value="income">Income</option><option value="transfer">Transfers</option><option value="adjust">Corrections</option></select><select id="f-acct" aria-label="Account"></select><select id="f-cat" aria-label="Category"></select><input id="f-month" type="month" aria-label="Month"></div>
  <div id="activity"></div></div>
  <div id="a-summary"></div>
  <div id="a-history"><p class="hint">Every change, newest first. Undo puts the old value back.</p><div class="find"><input id="t-q" type="search" placeholder="Search changes" aria-label="Search changes" enterkeyhint="search"></div>

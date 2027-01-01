@@ -88,17 +88,26 @@ function worth(date=today()){
   }
   return{...g,total:g.gold+g.fx+g.cash,missing:[...new Set(missing)]};
 }
-// What one unit, or one account, would bring at today's Egyptian prices, with nothing taken off. Null when nobody announces that price.
-function egyptPrice(u){if(u==='EGP')return{p:1};const g=isGold(u),x=prices.egypt(g?'G24':u);return x&&{...x,p:x.p*(g?Number(u.slice(1))/24:1)}}
-const egyptOf=a=>{const x=egyptPrice(a.unit);return x&&{...x,v:balance(a)*x.p}};
-// The same for everything together. Null until every price is known.
-function egyptWorth(){
-  let total=0,time=null;
+// What one unit, or one account, is worth on a market today, with nothing taken off. k: 'world' or 'egypt'. Null when nobody announces that price.
+function market(u,k){if(u==='EGP')return{p:1};const g=isGold(u),x=prices.both(g?'G24':u)[k];return x&&{...x,p:x.p*(g?Number(u.slice(1))/24:1)}}
+const marketOf=(a,k)=>{const x=market(a.unit,k);return x&&{...x,v:balance(a)*x.p}};
+// The same for everything together. A price that is not announced in Egypt is taken from the world market, and named. time: the oldest price in it.
+function marketWorth(k){
+  let total=0,time=null,old=false;const other=new Set;
   for(const a of live(S.accounts)){
-    if(!balance(a))continue;const x=egyptOf(a);if(!x)return null;
-    total+=x.v;if(x.t&&(!time||x.t<time))time=x.t;
+    if(!balance(a))continue;let x=marketOf(a,k);
+    if(!x){x=marketOf(a,k==='egypt'?'world':'egypt');const p=x?null:price(a.unit,today());if(!x&&p===null)return null;x||={v:balance(a)*p};other.add(a.unit)}
+    total+=x.v;old||=!!x.old;if(x.t&&(!time||x.t<time))time=x.t;
   }
-  return time&&{total,time};
+  return{total,time,old,other:[...other]};
+}
+const gap=(e,w)=>`${e>w?'+':e<w?'−':''}${nf(Math.abs(e-w))}${pct(e-w,w)}`; // market prices, so never hidden
+// The two markets side by side, for everything you have. Nothing to compare when you own only pounds.
+function marketBlock(){
+  if(!live(S.accounts).some(a=>a.unit!=='EGP'&&balance(a)))return'';
+  const w=marketWorth('world'),e=marketWorth('egypt');if(!w||!e)return'<p class="soft markets-none">The global and Egyptian prices have not arrived yet.</p>';
+  const d=e.total-w.total,note=[w.old||e.old?'The newest answer is from '+tm([w,e].filter(x=>x.old).map(x=>x.time).sort()[0])+', so this may be out of date.':'',e.other.length?e.other.map(u=>UNITS[u]).join(', ')+' has no Egyptian price, so its global price is used.':'',w.other.length?w.other.map(u=>UNITS[u]).join(', ')+': the global price is missing.':''].filter(Boolean).join(' ');
+  return`<div class="markets"><div><span class="small">Global market</span><b>${whole(w.total)}</b></div><div class="egypt"><span class="small">In Egypt</span><b>${whole(e.total)}</b></div><div><span class="small">Egypt is</span><b>${hid?DOTS:(d<0?'−':'+')+nf(Math.abs(d),0)}</b><span class="small">${nf(Math.abs(d/(w.total||1)*100),1)}% ${d<0?'lower':'higher'}</span></div></div>${note?`<p class="small bad">${esc(note)}</p>`:`<p class="small">Prices from ${tm([w.time,e.time].filter(Boolean).sort()[0])}, nothing taken off.</p>`}`;
 }
 const inEgp=t=>t.amount*(price(byId('accounts',t.acct)?.unit||'EGP',t.date)??0);
 function monthSum(m,type){
@@ -120,14 +129,18 @@ function nextDue(r){
   if(r.every==='week')return plusDays(r.next,7);
   return plusMonths(r.next,r.every==='year'?12:1,r.day);
 }
-// Every date a repeating entry falls due, from the one waiting now up to a day.
-function dues(r,to){const a=[];for(let d=r.next;d<=to&&a.length<4000;d=nextDue({...r,next:d}))a.push(d);return a}
+// Every date a repeating entry falls due, from the one waiting now up to a day, and not after its last one (end).
+// A bill that comes once is a yearly one that ends on its own day: a version from before 2027 then still reads it.
+function dues(r,to){const a=[],z=r.end&&r.end<to?r.end:to;for(let d=r.next;d<=z&&a.length<4000;d=nextDue({...r,next:d}))a.push(d);return a}
+const over=r=>!!r.end&&r.next>r.end; // everything of it is recorded or skipped
+// The date of the nth payment, counted from the next one.
+const nth=(r,n)=>{let d=r.next;for(;n>1;n--)d=nextDue({...r,next:d});return d};
 
 /* ---------- bills, spending and forecasts ---------- */
-const isBill=t=>t._id.startsWith('r-');
+const isBill=t=>t._id.startsWith('r-')||!!t.bill; // recorded from a planned bill, or marked as one
 const recEgp=r=>r.amount*(price(unitOf(r.acct)||'EGP',today())??0);
-const recur=(type,every)=>live(S.recur).filter(x=>x.type===type&&(!every||x.every===every)).sort((a,b)=>recEgp(b)-recEgp(a));
-const yearly=type=>recur(type).reduce((n,x)=>n+recEgp(x)*EVERY[x.every][2],0);
+const recur=(type,every)=>live(S.recur).filter(x=>x.type===type&&!over(x)&&(!every||(every==='once'?x.once:x.every===every&&!x.once))).sort((a,b)=>recEgp(b)-recEgp(a));
+const yearly=type=>recur(type).reduce((n,x)=>x.once?n:n+recEgp(x)*EVERY[x.every][2],0); // a single bill says nothing about a normal year
 const costs=()=>txs().filter(t=>t.type==='expense').map(t=>({date:t.date,v:inEgp(t),cat:t.cat||'',k:isBill(t)||isZakat(t)?'bill':'ever'})); // zakat comes once a year, so it says nothing about everyday spending
 function between(list,a,b){const o={bill:0,ever:0};for(const x of list)if(x.date>=a&&x.date<=b)o[x.k]+=x.v;return{...o,total:o.bill+o.ever}}
 // Spending outside bills, per day, over the last 90 days. Not guessed before there are 14 days of entries.
@@ -170,6 +183,38 @@ function project(f,list,ev){
     const cash=q.EGP,gold=q.G24*pg*gk,fx=Object.keys(q).filter(u=>u!=='EGP'&&u!=='G24').reduce((n,u)=>n+q[u]*p(u)*fk,0);
     return{date:x.date,cash,gold,g:q.G24,fx,total:cash+gold+fx};
   });
+}
+// What you enter often: the same name from the same account, at least three times in 60 days. The likeliest for this weekday come first.
+function usual(){
+  const t=today(),from=plusDays(t,-60),g={};
+  for(const x of newest(txs()))if(x.type==='expense'&&x.payee?.trim()&&!isBill(x)&&!isZakat(x)&&x.date>=from&&x.date<=t&&byId('accounts',x.acct)&&!byId('accounts',x.acct).deleted)(g[x.payee.trim().toLowerCase()+'|'+x.acct]||=[]).push(x);
+  return Object.values(g).filter(a=>a.length>=3).map(a=>{
+    const n={};for(const x of a)n[x.amount]=(n[x.amount]||0)+1;const[v,k]=Object.entries(n).sort((x,y)=>y[1]-x[1])[0],day=a.filter(x=>parseD(x.date).getDay()===parseD(t).getDay()).length;
+    return{payee:a[0].payee.trim(),acct:a[0].acct,cat:a[0].cat,amount:k*2>=a.length?Number(v):null,score:a.length+2*day}}).sort((a,b)=>b.score-a.score).slice(0,4); // an amount that changes each time is left for you to type
+}
+// Something paid once a month for three months in a row, on about the same day, that is not a planned bill yet.
+function forgotten(){
+  const t=today(),no=byId('plan','hints')?.no||[],g={},m=t.slice(0,7);
+  for(const x of txs())if(x.type==='expense'&&x.payee?.trim()&&!x._id.startsWith('r-')&&!isZakat(x)&&x.date<=t)(g[x.payee.trim().toLowerCase()]||=[]).push(x);
+  const out=[];
+  for(const[k,a]of Object.entries(g)){
+    if(a.length<3||no.includes(k)||live(S.recur).some(r=>r.name.trim().toLowerCase()===k))continue;
+    const s=newest(a),end=s[0].date.slice(0,7);if(end<addMonth(m,-1))continue;
+    const last=[0,1,2].map(i=>s.filter(x=>x.date.startsWith(addMonth(end,-i))));if(last.some(x=>x.length!==1))continue;
+    const ds=last.map(x=>Number(x[0].date.slice(8)));if(Math.max(...ds)-Math.min(...ds)>5)continue;
+    out.push({k,t:s[0]});
+  }
+  return out;
+}
+// What is left of the salary until the next one: the salary, less what was spent since it came and the bills still to come. Savings are not in it.
+// When the entries began later than the salary, only the part of the salary for the days since then is counted.
+function untilPay(){
+  const r=recur('income','month')[0],t=today();if(!r)return null;
+  let next=r.next,prev;if(next>t)prev=plusMonths(next,-1,r.day);else while(next<=t){prev=next;next=nextDue({...r,next})}
+  const first=live(S.accounts).map(a=>a.openDate).sort()[0]||t,start=first>prev?first:prev;if(start>t)return null;
+  const got=txs().find(x=>x._id==='r-'+r._id+'-'+prev),pay=(got?inEgp(got):recEgp(r))*(start>prev?daysTo(start,next)/daysTo(prev,next):1);
+  const spent=txs().filter(x=>x.type==='expense'&&!isZakat(x)&&x.date>=start&&x.date<=t).reduce((n,x)=>n+inEgp(x),0),bills=recur('expense').reduce((n,x)=>n+recEgp(x)*dues(x,plusDays(next,-1)).length,0),days=daysTo(t,next);
+  return{r,next,start,part:start>prev,pay,spent,bills,left:pay-spent-bills,days};
 }
 // This month and next month: what is spent, what is still to come, and the pounds left.
 function outlook(){
@@ -343,28 +388,50 @@ const need=(ok,msg,field)=>{if(!ok)throw Object.assign(Error(msg),{field})}; // 
 const pos=(s,l,field)=>{const n=num(s);need(n>0,s?.trim()?l+' must be a number above zero.':l+' is empty. Type a number above zero.',field);return n};
 const costOf=s=>s?.trim()?pos(s,'What you paid','cost'):null;
 const dateOk=(s,field='date')=>need(/^\d{4}-\d\d-\d\d$/.test(s),'Choose a date.',field);
+const everyOpts=()=>Object.entries(EVERY).map(([k,x])=>[k,x[0]]);
+// Planned bills with this name that wait for a payment, so paying one is not written down twice.
+const payable=name=>{const n=String(name||'').trim().toLowerCase();return n?recur('expense').filter(r=>r.name.trim().toLowerCase()===n):[]};
+// Records the waiting payment of a bill with what was really paid. The id holds the due date, so two devices make one entry.
+async function payBill(r,x){
+  const id='r-'+r._id+'-'+r.next,out=[await save(findCol('tx',id),id,{type:r.type,amount:x.amount,acct:x.acct,date:x.date,cat:x.cat||null,payee:r.name,note:x.note||'',to:null,toAmount:null,ref:x.ref||null,deleted:false},null,'From '+r.name)];
+  out.push(await save('recur',r._id,{next:nextDue(r),...(r.vary?{amount:x.amount}:{})},'Recorded'));return out; // the last amount is the best guess for the next one
+}
 const F={
  tx:{title:v=>v._edit?'Edit entry':'Add entry',del:1,quick:1,
-  init:r=>r?{...r,catE:r.type==='expense'?r.cat:'',catI:r.type==='income'?r.cat:'',date:r.date}:{type:'expense',date:today(),acct:byId('accounts',recall('acct'))?._id||live(S.accounts).find(a=>a.unit==='EGP')?._id||live(S.accounts)[0]?._id},
+  // Offers the planned bill with the same name, the one due first chosen already.
+  sync:v=>{const s=$('i-pays'),a=payable(v.payee),key=a.map(r=>r._id+r.next).join(),box=n=>$('form').querySelector(`[data-f=${n}]`),after=box(v.type==='bill'?'when':'date');
+   if(after.nextElementSibling!==box('payee'))after.after(box('payee')); // a bill starts with its name
+   if(s.dataset.k!==key){s.dataset.k=key;s.innerHTML=a.map(r=>`<option value="${esc(r._id)}">${esc(r.name)}, due ${showD(r.next)}</option>`).join('')+`<option value="">${a.length?'Another bill with this name':''}</option>`;s.selectedIndex=0}
+   const u=$('usual');if(u)u.hidden=v.type!=='expense'},
+  init:r=>r?{...r,type:r.type==='expense'&&isBill(r)?'bill':r.type,catE:r.type==='expense'?r.cat:'',catI:r.type==='income'?r.cat:'',date:r.date}:{type:'expense',when:'paid',every:'month',date:today(),acct:byId('accounts',recall('acct'))?._id||live(S.accounts).find(a=>a.unit==='EGP')?._id||live(S.accounts)[0]?._id},
   fields:()=>[
-   {n:'type',l:'Type',pick:'tabs',o:[['expense','Spending'],['income','Income'],['transfer','Transfer'],['adjust','Correction']]},
+   {n:'type',l:'Type',pick:'tabs',o:[['expense','Spending'],['bill','Bill'],['income','Income'],['transfer','Transfer'],['adjust','Correction']],show:(k,v)=>k!=='adjust'||v.type==='adjust'},
+   {n:'when',l:'When do you pay it?',pick:'tabs',o:[['paid','Just paid'],['later','Pay later'],['repeat','Repeats']],when:v=>v.type==='bill'&&!v._edit},
+   {n:'payee',l:v=>v.type==='income'?'Received from':v.type==='bill'?'Name of the bill':v.type==='expense'?'Paid to':'Name',half:v=>v.type!=='bill',list:1},
+   {n:'pays',l:'This pays',o:[['','']],when:v=>v.type==='bill'&&v.when==='paid'&&!v._edit&&payable(v.payee).length>0},
    {n:'amount',l:'Amount',num:1,big:1,neg:v=>v.type==='adjust',hint:v=>(unitOf(v.acct)?uname(unitOf(v.acct)):'')+(v.type==='adjust'?', + or −':'')},
-   {n:'catE',l:'Category',pick:'tiles',o:opts(tileOpts('expense'),'Uncategorised'),when:v=>v.type==='expense',add:1},
-   {n:'newE',l:'Name of the new category',when:v=>v.type==='expense'&&form.fresh},
+   {n:'catE',l:'Category',pick:'tiles',o:opts(tileOpts('expense'),'Uncategorised'),when:v=>v.type==='expense'||v.type==='bill',add:1},
+   {n:'newE',l:'Name of the new category',when:v=>(v.type==='expense'||v.type==='bill')&&form.fresh},
    {n:'catI',l:'Category',pick:'tiles',o:opts(tileOpts('income'),'Uncategorised'),when:v=>v.type==='income',add:1},
    {n:'newI',l:'Name of the new category',when:v=>v.type==='income'&&form.fresh},
    {n:'acct',l:v=>v.type==='transfer'?'From account':'Account',half:1,o:acctOpts()},
    {n:'to',l:'To account',half:1,o:opts(acctOpts(),'Choose'),when:v=>v.type==='transfer'},
    {n:'toAmount',l:'Amount received',num:1,hint:v=>unitOf(v.to)?uname(unitOf(v.to)):'',when:v=>v.type==='transfer'&&v.to&&unitOf(v.to)!==unitOf(v.acct)},
-   {n:'cost',l:'What you paid for each, in EGP (optional)',num:1,when:v=>v.type==='adjust'&&unitOf(v.acct)&&unitOf(v.acct)!=='EGP'},{n:'date',l:'Date',half:1,t:'date'},{n:'payee',l:v=>v.type==='income'?'Received from':v.type==='expense'?'Paid to':'Name',half:1,list:1},{n:'note',l:'Note',half:v=>v.type!=='transfer'}],
-  save:async(v,id)=>{
-   const amount=v.type==='adjust'?num(v.amount):pos(v.amount,'Amount','amount');need(amount,'Enter an amount other than zero.','amount');dateOk(v.date);need(byId('accounts',v.acct),'Choose an account.','acct');
-   const p={type:v.type,amount,acct:v.acct,date:v.date,cat:(v.type==='expense'?v.catE:v.type==='income'?v.catI:'')||null,payee:v.payee.trim(),note:v.note.trim(),to:null,toAmount:null,cost:v.type==='adjust'?costOf(v.cost):null};
+   {n:'cost',l:'What you paid for each, in EGP (optional)',num:1,when:v=>v.type==='adjust'&&unitOf(v.acct)&&unitOf(v.acct)!=='EGP'},{n:'date',l:v=>v.type!=='bill'||v._edit||v.when==='paid'?'Date':v.when==='later'?'Due on':'Next due',half:1,t:'date'},
+   {n:'every',l:'Repeats',o:everyOpts(),when:v=>v.type==='bill'&&v.when==='repeat'&&!v._edit},
+   {n:'note',l:'Note',half:v=>v.type!=='transfer'&&v.type!=='bill'},{n:'ref',l:'Customer or invoice number (optional)',when:v=>v.type==='bill'}],
+  save:async(v,id,init)=>{
+   const bill=v.type==='bill',out=[];if(bill)v.type='expense';
+   const amount=v.type==='adjust'?num(v.amount):pos(v.amount,'Amount','amount');need(amount,'Enter an amount other than zero.','amount');dateOk(v.date);need(byId('accounts',v.acct),'Choose an account.','acct');if(bill)need(v.payee.trim(),'Give the bill a name, such as Electricity.','payee');
+   const p={type:v.type,amount,acct:v.acct,date:v.date,cat:(v.type==='expense'?v.catE:v.type==='income'?v.catI:'')||null,payee:v.payee.trim(),note:v.note.trim(),to:null,toAmount:null,cost:v.type==='adjust'?costOf(v.cost):null,bill:bill&&!id.startsWith('r-')?true:null,ref:bill&&v.ref.trim()||null};
    if(v.type==='transfer'){need(byId('accounts',v.to),'Choose the account that receives it.','to');need(v.to!==v.acct,'Choose two different accounts.','to');p.to=v.to;p.toAmount=unitOf(v.to)===unitOf(v.acct)?amount:pos(v.toAmount,'Amount received','toAmount')}
-   const out=[],k=v.type==='expense'?'newE':'newI';
+   const k=v.type==='expense'?'newE':'newI';
    if(form.fresh&&(v.type==='expense'||v.type==='income')){const name=v[k].trim();need(name,'Type a name, or choose a category above.',k);
     p.cat=live(S.cats).find(c=>c.type===v.type&&c.name.toLowerCase()===name.toLowerCase())?._id;if(!p.cat){p.cat=uid();out.push(await save('cats',p.cat,{name,type:v.type,limits:{}}))}}
-   remember('acct',v.acct);out.push(await save(findCol('tx',id),id,p));return out}},
+   remember('acct',v.acct);
+   if(bill&&!init._edit&&v.when!=='paid'){const once=v.when==='later';out.push(await save('recur',id,{name:p.payee,type:'expense',amount,acct:v.acct,cat:p.cat,every:once?'year':v.every,next:v.every==='workday'&&!once?workdayFrom(v.date):v.date,day:Number(v.date.slice(8)),once:once||null,end:once?v.date:null,note:p.note||null,ref:p.ref}));return out}
+   if(bill&&!init._edit&&v.pays)return[...out,...await payBill(byId('recur',v.pays),{amount,date:v.date,acct:v.acct,cat:p.cat,note:p.note,ref:p.ref})];
+   out.push(await save(findCol('tx',id),id,p));return out}},
  accounts:{title:v=>v._edit?'Edit account':'Add account',del:1,init:r=>r||{unit:'EGP',openDate:today(),opening:'0'},
   fields:v=>[{n:'name',l:'Name'},{n:'unit',l:'Held in',o:Object.entries(UNITS),off:v._edit},{n:'opening',l:'Opening balance (negative for a debt)',num:1,neg:()=>true},{n:'openDate',l:'Opening date',t:'date'},{n:'cost',l:'What you paid for each, in EGP (optional, shows your gain)',num:1,when:x=>x.unit!=='EGP'},{n:'note',l:'Note'}],
   save:async(v,id)=>{need(v.name.trim(),'Give the account a name.','name');const o=num(v.opening);need(!isNaN(o),'Opening balance must be a number.','opening');dateOk(v.openDate,'openDate');
@@ -384,12 +451,23 @@ const F={
   save:async(v,id)=>{need(v.name.trim(),'Give the category a name.','name');const n=v.type==='expense'&&v.limit.trim()?num(v.limit):0;need(n>=0,'The limit must be a number.','limit');
    const r=byId('cats',id),limits={...(r?.limits||{})},m=today().slice(0,7);if(n!==(r?limitFor(r,m):0))limits[m]=n;
    return[await save('cats',id,{name:v.name.trim(),type:v.type,limits})]}},
- recur:{title:v=>v._edit?'Edit repeating entry':'Add repeating entry',del:1,init:r=>r?{...r,catE:r.type==='expense'?r.cat:'',catI:r.type==='income'?r.cat:''}:{type:'expense',every:'month',next:today(),acct:live(S.accounts)[0]?._id},
-  fields:()=>[{n:'name',l:'Name'},{n:'type',l:'Type',o:[['expense','Bill or spending'],['income','Income']]},{n:'amount',l:'Amount',num:1,hint:v=>unitOf(v.acct)?uname(unitOf(v.acct)):''},{n:'acct',l:'Account',o:acctOpts()},
+ recur:{title:v=>v._edit?v.type==='income'?'Edit income':'Edit bill':'Add bill or income',del:1,init:r=>r?{...r,every:r.once?'once':r.every,vary:r.vary?'1':'',ends:r.of?'count':r.end&&!r.once?'date':'',nr:r.of?String(r.of-dues(r,r.end).length+1):'',catE:r.type==='expense'?r.cat:'',catI:r.type==='income'?r.cat:''}:{type:'expense',every:'month',next:today(),acct:live(S.accounts)[0]?._id},
+  fields:()=>[{n:'name',l:'Name'},{n:'type',l:'Type',o:[['expense','Bill or spending'],['income','Income']]},{n:'amount',l:'Amount',num:1,hint:v=>(unitOf(v.acct)?uname(unitOf(v.acct)):'')+(v.vary?', about':'')},{n:'vary',l:'The amount is',o:[['','The same each time'],['1','Different each time: ask me when I pay']],when:v=>v.every!=='once'},{n:'acct',l:'Account',o:acctOpts()},
    {n:'catE',l:'Category',o:opts(catOpts('expense'),'Uncategorised'),when:v=>v.type==='expense'},{n:'catI',l:'Category',o:opts(catOpts('income'),'Uncategorised'),when:v=>v.type==='income'},
-   {n:'every',l:'Repeats',o:Object.entries(EVERY).map(([k,x])=>[k,x[0]]),hint:v=>{const n=num(v.amount);return v.every!=='month'&&n>0?'about '+qty(Math.round(n*EVERY[v.every][2]/12),unitOf(v.acct)||'EGP')+' a month':''}},{n:'next',l:'Next due',t:'date'}],
-  save:async(v,id)=>{need(v.name.trim(),'Give it a name.','name');const amount=pos(v.amount,'Amount','amount');dateOk(v.next,'next');need(byId('accounts',v.acct),'Choose an account.','acct');const old=byId('recur',id);if(v.every==='workday')v.next=workdayFrom(v.next);
-   return[await save('recur',id,{name:v.name.trim(),type:v.type,amount,acct:v.acct,cat:(v.type==='expense'?v.catE:v.catI)||null,every:v.every,next:v.next,day:old?.next===v.next?old.day:Number(v.next.slice(8))})]}},
+   {n:'every',l:'Repeats',o:[...everyOpts(),['once','Does not repeat']],hint:v=>{const n=num(v.amount);return EVERY[v.every]&&v.every!=='month'&&n>0?'about '+qty(Math.round(n*EVERY[v.every][2]/12),unitOf(v.acct)||'EGP')+' a month':''}},{n:'next',l:v=>v.every==='once'?'Due on':'Next due',t:'date'},
+   {n:'ends',l:'Ends',more:1,o:[['','Never'],['count','After a number of payments'],['date','On a date']],when:v=>v.every!=='once'},
+   {n:'of',l:'Payments in all',more:1,num:1,half:1,when:v=>v.every!=='once'&&v.ends==='count'},{n:'nr',l:'The next one is number',more:1,num:1,half:1,when:v=>v.every!=='once'&&v.ends==='count'},
+   {n:'end',l:'Last payment on or before',more:1,t:'date',when:v=>v.every!=='once'&&v.ends==='date'},
+   {n:'firm',l:v=>v.type==='income'?'Who pays you':'Company',more:1},{n:'ref',l:'Customer or contract number',more:1},{n:'note',l:'Note',more:1}],
+  save:async(v,id)=>{need(v.name.trim(),'Give it a name.','name');const amount=pos(v.amount,'Amount','amount');dateOk(v.next,'next');need(byId('accounts',v.acct),'Choose an account.','acct');const old=byId('recur',id),once=v.every==='once';if(v.every==='workday')v.next=workdayFrom(v.next);
+   const r={every:once?'year':v.every,next:v.next,day:old?.next===v.next?old.day:Number(v.next.slice(8))},count=!once&&v.ends==='count';let end=once?v.next:null,of=null;
+   if(count){of=num(v.of);const nr=v.nr.trim()?num(v.nr):1;need(Number.isInteger(of)&&of>0&&of<=1000,'Type how many payments there are in all, such as 12.','of');need(Number.isInteger(nr)&&nr>0&&nr<=of,'This must be a number from 1 to '+of+'.','nr');end=nth(r,of-nr+1)}
+   else if(!once&&v.ends==='date'){dateOk(v.end,'end');need(v.end>=v.next,'This is before the next payment.','end');end=v.end}
+   return[await save('recur',id,{name:v.name.trim(),type:v.type,amount,acct:v.acct,cat:(v.type==='expense'?v.catE:v.catI)||null,...r,once:once||null,end,of,vary:!once&&v.vary?true:null,firm:v.firm.trim()||null,ref:v.ref.trim()||null,note:v.note.trim()||null})]}},
+ pay:{title:v=>(v.type==='income'?'Record ':'Pay ')+v.name,init:x=>x,
+  fields:v=>[{n:'amount',l:v.type==='income'?'Amount received':'Amount paid',num:1,big:1,hint:x=>uname(unitOf(x.acct)||'EGP')},{n:'acct',l:'Account',o:acctOpts()},{n:'date',l:'Date',t:'date'},{n:'note',l:'Note'}],
+  save:async(v,id,init)=>{const amount=pos(v.amount,'Amount','amount');dateOk(v.date);need(byId('accounts',v.acct),'Choose an account.','acct');const r=byId('recur',init.bill);need(r&&!r.deleted&&r.next===init.due,'This one is already recorded. Close the form and look again.');
+   return payBill(r,{amount,date:v.date,acct:v.acct,cat:r.cat,note:v.note.trim(),ref:null})}},
  rates:{title:v=>UNITS[v.unit]+' price',init:x=>({...x,deduct:String(x.deduct??prices.deduct(x.unit)),own:''}),
   fields:v=>[{n:'mode',l:'Use',o:[['live','The lowest price (cautious)'],...(v.unit==='G24'?[['edahab','What gold shops pay (eDahab)']]:['EUR','USD'].includes(v.unit)?[['bank','What Egyptian banks pay']]:[]),['manual','My own price']]},
    {n:'deduct',l:'Take off, in EGP',num:1,when:v=>v.mode!=='manual',hint:v=>{const n=num(v.deduct),q=isNaN(n)?null:prices.quote(v.unit,{mode:v.mode,deduct:n});return q?'gives '+nf(q.price)+' EGP':''}},
@@ -464,30 +542,33 @@ const remember=(k,v)=>{try{localStorage.setItem('bt-'+k,v)}catch{}};
 hid=recall('hide')==='1';
 const label=(f,v)=>typeof f.l==='function'?f.l(v):f.l;
 // What you typed and did not save. It is kept encrypted on this device, so a closed or reloaded app does not lose it.
-let draft=null;
+// How much of the window the phone's keyboard covers, so a form can be scrolled clear of it.
+const keyboard=()=>{const v=window.visualViewport;$('dlg').style.setProperty('--kb',(v&&v.scale<1.01?Math.max(0,Math.round(innerHeight-v.height-v.offsetTop)):0)+'px')};
+window.visualViewport?.addEventListener('resize',keyboard);
+let draft=null,usualNow=[];
 function openForm(kind,rec,kept){
-  const d=F[kind],edit=kept?kept.edit:!!rec&&!['count','trade','zyear'].includes(kind)&&!(kind==='prices'&&!rec.price);
+  const d=F[kind],edit=kept?kept.edit:!!rec&&!['count','trade','zyear','pay'].includes(kind)&&!(kind==='prices'&&!rec.price);
   const init=kept?kept.init:JSON.parse(JSON.stringify(d.init(rec)||{}));if(edit)init._edit=true;
   form=kept?{...kept}:{kind,id:edit?rec._id:uid(),edit,init,rec:edit?structuredClone(rec):null};draft=null;store.draft(null);
   const field=f=>{const x=init[f.n]??'',a=`id="i-${f.n}" name="${f.n}" ${f.off?'disabled':''}`;
     const e=f.o?`<select ${a} ${f.pick?'hidden':''}>${f.o.map(([k,l])=>`<option value="${esc(k)}" ${k===x?'selected':''}>${esc(l)}</option>`).join('')}</select>`:`<input ${a} type="${f.t||'text'}" ${f.big?'class="hero" autofocus placeholder="0" enterkeyhint="done"':''} ${f.list?'list="payees" autocomplete="off"':''} ${f.num?'inputmode="decimal" autocomplete="off"':''} value="${esc(x)}">`;
     // A choice shown as buttons: they set the hidden list, so saving works the same way.
     if(f.pick)return`<div class="pick-field" data-f="${f.n}" role="group" aria-labelledby="l-${f.n}"><span class="lab ${f.pick==='tabs'?'quiet':''}" id="l-${f.n}"></span>${e}<div class="${f.pick}">${f.o.filter(([k])=>k).map(([k,l])=>`<button type="button" data-act="pick" data-f="${f.n}" data-id="${esc(k)}">${f.pick==='tiles'?icon(l,f.n==='catI')+`<span>${esc(l)}</span>`:esc(l)}</button>`).join('')}${f.add?`<button type="button" data-act="newcat" aria-pressed="false"><span class="ic">${SVG('M12 5v14M5 12h14')}</span><span>New</span></button>`:''}</div></div>`;
-    return`<label data-f="${f.n}" class="${f.half?'half':''}"><span class="lab"></span>${e}</label>`};
-  $('form').className=d.quick?'quick-form':'';
-  $('form').innerHTML=`<div class="top"><button type="button" class="link" data-act="close">Cancel</button><h2 id="dlg-t">${esc(d.title(init))}</h2><button class="go" type="submit">Save</button></div>`+d.fields(init).map(f=>field(f)+(d.preview&&f.n===(d.at||'toAmount')?'<p id="pre" class="pre" role="status"></p>':'')).join('')
+    return`<label data-f="${f.n}" class="${f.half?'half':''}"><span class="lab"></span>${e}</label>`},more=d.fields(init).filter(f=>f.more);form.more||=more.some(f=>init[f.n]);
+  $('form').className=d.quick?'quick-form':'';usualNow=kind==='tx'&&!edit?usual():[];
+  $('form').innerHTML=`<div class="top"><button type="button" class="link" data-act="close">Cancel</button><h2 id="dlg-t">${esc(d.title(init))}</h2><button class="go" type="submit">Save</button></div>`+d.fields(init).map(f=>field(f)+(f.n==='type'&&usualNow.length?`<div id="usual" class="chips" role="group" aria-label="Your usual entries">${usualNow.map((x,i)=>`<button type="button" data-act="usual" data-i="${i}">${esc(x.payee)}${x.amount?` <b>${esc(qty(x.amount,unitOf(x.acct)))}</b>`:''}</button>`).join('')}</div>`:'')+(d.preview&&f.n===(d.at||'toAmount')?'<p id="pre" class="pre" role="status"></p>':'')).join('')
     +(d.quick?`<datalist id="payees">${[...new Set(newest(txs()).map(t=>t.payee).filter(Boolean))].slice(0,60).map(p=>`<option value="${esc(p)}">`).join('')}</datalist>`:'')
-    +`<p id="err" role="alert"></p>${edit&&d.del?'<button type="button" class="link bad del" data-act="del">Delete</button>':''}`;
+    +(more.length?'<button type="button" class="link" data-act="moreform">More details</button>':'')+(kind==='tx'&&!edit?'<button type="button" class="link fixit" data-act="fixit">Correct a balance instead</button>':'')+`<p id="err" role="alert"></p>${edit&&d.del?'<button type="button" class="link bad del" data-act="del">Delete</button>':''}`;
   if(kept)for(const[k,v]of Object.entries(kept.vals)){const e=$('i-'+k);if(e)e.value=v}
-  sync();if(!$('dlg').open)$('dlg').showModal();$('dlg').scrollTop=0;
+  sync();if(!$('dlg').open)$('dlg').showModal();$('dlg').scrollTop=0;keyboard();
   [...$('form').elements].find(e=>e.name&&!e.disabled&&e.offsetParent)?.focus(); // the first field, not Cancel
 }
 const vals=()=>{const v={};for(const e of $('form').elements)if(e.name)v[e.name]=e.value;return v};
 function sync(){plain(syncForm);$('form').querySelectorAll('[data-act=pick]').forEach(b=>b.setAttribute('aria-pressed',$('i-'+b.dataset.f).value===b.dataset.id));$('form').querySelectorAll('[data-act=newcat]').forEach(b=>b.setAttribute('aria-pressed',!!form.fresh))}
-function syncForm(){const d=F[form.kind],v={...form.init,...vals()};for(const f of d.fields(v)){const l=$('form').querySelector(`[data-f=${f.n}]`);l.hidden=!!f.when&&!f.when(v);if(f.half)l.classList.toggle('half',f.half===1||f.half(v));const h=f.hint?.(v);l.querySelector('.lab').textContent=label(f,v)+(h?' ('+h+')':'');if(f.neg)$('i-'+f.n).inputMode=f.neg(v)?'text':'decimal'}if(d.preview)$('pre').innerHTML=d.preview(v)}
+function syncForm(){const d=F[form.kind],v={...form.init,...vals()};for(const f of d.fields(v)){const l=$('form').querySelector(`[data-f=${f.n}]`);l.hidden=!!f.when&&!f.when(v)||!!f.more&&!form.more;if(f.show)for(const b of l.querySelectorAll('[data-act=pick]'))b.hidden=!f.show(b.dataset.id,v);if(f.half)l.classList.toggle('half',f.half===1||f.half(v));const h=f.hint?.(v);l.querySelector('.lab').textContent=label(f,v)+(h?' ('+h+')':'');if(f.neg)$('i-'+f.n).inputMode=f.neg(v)?'text':'decimal'}if(d.preview)$('pre').innerHTML=d.preview(v);d.sync?.(v);const m=$('form').querySelector('[data-act=moreform]');if(m)m.hidden=!!form.more;const c=$('form').querySelector('.fixit');if(c)c.hidden=v.type==='adjust'||v.type==='bill'}
 $('form').addEventListener('input',e=>{if(!form)return;
   // A name used before brings back its category, unless you chose one yourself.
-  if(form.kind==='tx'&&e.target.name==='payee'){const ty=$('i-type').value,c=$(ty==='income'?'i-catI':'i-catE'),p=e.target.value.trim().toLowerCase();
+  if(form.kind==='tx'&&e.target.name==='payee'){const ty=$('i-type').value.replace('bill','expense'),c=$(ty==='income'?'i-catI':'i-catE'),p=e.target.value.trim().toLowerCase();
     if(ty!=='transfer'&&ty!=='adjust'&&!form.fresh&&(!c.value||form.guessed)){const t=p&&newest(txs()).find(t=>t.type===ty&&t.cat&&t.payee?.toLowerCase()===p),id=t&&byId('cats',t.cat)&&!byId('cats',t.cat).deleted?t.cat:'';if(id||form.guessed){c.value=id;form.guessed=!!id}}}
   sync()});
 // The message stands under the field it is about.
@@ -604,12 +685,12 @@ function days(a,all=a){
   let d='',h='';for(const t of a){if(t.date!==d){h+=(d?'</ul>':'')+`<h3 class="day"><span>${dayName(t.date)}</span>${cost[t.date]?`<span>${egp(cost[t.date])} spent</span>`:''}</h3><ul class="list entries">`;d=t.date}h+=txRow(t)}
   return h+(d?'</ul>':'')}
 const newest=a=>[...a].sort((x,y)=>(y.date+(y.log?.[0]?.t||'')).localeCompare(x.date+(x.log?.[0]?.t||'')));
-function dueList(){const h=ymd(new Date(Date.now()+7*864e5));return live(S.recur).filter(r=>r.next<=(/day$/.test(r.every)?today():h)).sort((a,b)=>a.next.localeCompare(b.next))}
+function dueList(){const h=ymd(new Date(Date.now()+7*864e5));return live(S.recur).filter(r=>!over(r)&&r.next<=(/day$/.test(r.every)?today():r.once?plusDays(today(),31):h)).sort((a,b)=>a.next.localeCompare(b.next))}
 const soonD=d=>d.slice(0,4)===today().slice(0,4)?showD(d).slice(0,-5):showD(d); // the year only when it is another one
 let moreDo=''; // the bill whose other choices are shown
 const dueRow=r=>{const n=dues(r,today()).length,late=r.next<today(),day=/day$/.test(r.every),on=moreDo===r._id;
   const text=n>1?n+' not recorded, since '+soonD(r.next):late?'Not recorded for '+soonD(r.next):r.next===today()?'Due today':'Due '+soonD(r.next);
-  return`<li class="do">${icon(r.cat?cname(r.cat):r.name,r.type==='income')}<div class="main">${esc(r.name)}, <b>${esc(qty(r.amount*Math.max(1,n),unitOf(r.acct)||'EGP'))}</b><div class="small ${late&&!day?'bad':''}">${text}</div></div>${n>1?btn('postall','Record all',r._id):btn('post','Record',r._id)}<button class="round" data-act="moredo" data-id="${esc(r._id)}" aria-expanded="${on}" aria-label="More for ${esc(r.name)}">${SVG(on?'M6 15l6-6 6 6':'M6 9l6 6 6-6')}</button>${on?`<div class="row">${n>1?btn('post','Record one',r._id):''}${btn('skip',n>1?'Skip one':'Skip',r._id)}${btn('edit-recur','Change bill',r._id)}</div>`:''}</li>`};
+  return`<li class="do">${icon(r.cat?cname(r.cat):r.name,r.type==='income')}<div class="main">${esc(r.name)}, <b>${esc(qty(r.amount*Math.max(1,n),unitOf(r.acct)||'EGP'))}</b><div class="small ${late&&!day?'bad':''}">${text}</div></div> ${n>1&&!r.vary?btn('postall','Record all',r._id):btn('post','Record',r._id)}<button class="round" data-act="moredo" data-id="${esc(r._id)}" aria-expanded="${on}" aria-label="More for ${esc(r.name)}">${SVG(on?'M6 15l6-6 6 6':'M6 9l6 6 6-6')}</button>${on?`<div class="row">${n>1&&!r.vary?btn('post','Record one',r._id):''}${r.vary?'':btn('pay','Another amount',r._id)}${btn('skip',n>1?'Skip one':'Skip',r._id)}<a class="btn" href="#bill/${esc(r._id)}">Details</a></div>`:''}</li>`};
 // Everything that waits for you, the urgent things first. Red is only for a real problem.
 function todoList(w,sp,caps){
   const m=today().slice(0,7),out=[],row=(pic,t,s,b='',bad)=>out.push(`<li class="do"><span class="ic ${bad?'alarm':''}">${SVG(pic)}</span><div class="main">${esc(t)}<div class="small ${bad?'bad':''}">${esc(s)}</div></div>${b}</li>`),WARN='M12 4 2.5 20h19zM12 10v4.5M12 17.5h.01',CLOCK='M12 3.5a8.5 8.5 0 1 0 0 17 8.5 8.5 0 0 0 0-17zM12 7.5V12l3 2';
@@ -618,17 +699,26 @@ function todoList(w,sp,caps){
   if(zd)out.push(zd);out.push(...late.map(dueRow));
   live(S.moves).filter(x=>!x.done).forEach(x=>{const k=moveState(x);if(k.ready&&(x.want||x.by))row(PIC.swap,k.name,k.text,btn('domove','Do it',x._id))});
   caps.filter(c=>(sp.by[c._id]||0)>limitFor(c,m)).forEach(c=>out.push(`<li class="do">${icon(c.name)}<div class="main">${esc(c.name)} is over its limit<div class="small bad">${egp(sp.by[c._id]-limitFor(c,m))} over</div></div><button data-act="cat" data-id="${esc(c._id)}">See</button></li>`));
+  forgotten().forEach(({k,t})=>out.push(`<li class="do">${icon(t.cat?cname(t.cat):t.payee)}<div class="main">${esc(t.payee)}, paid three months in a row<div class="small">Plan it as a bill, and the app reminds you?</div></div>${btn('makebill','Plan it',k)}<button class="round" data-act="nobill" data-id="${esc(k)}" aria-label="Not a bill: ${esc(t.payee)}">${SVG('M7 7l10 10M17 7 7 17')}</button></li>`));
   [...new Set(live(S.accounts).filter(a=>a.unit!=='EGP').map(a=>isGold(a.unit)?'G24':a.unit))].forEach(u=>{const p=priceRec(u,today());if(p&&!liveQuote(u)&&(parseD(today())-parseD(p.date))/864e5>7)row(CLOCK,UNITS[u]+' price is old','From '+showD(p.date)+'.',btn('price','Update',u))});
   const s=prices.status();if(s.published&&Date.now()-new Date(s.published)>36e5*12)row(CLOCK,'Egyptian prices are old','From '+tm(s.published)+'. GitHub is late with collecting them.'); // up to 10.5 hours is normal
   return out.concat(soon.map(dueRow));
+}
+// Home: what can be spent until the next salary.
+function payCard(){
+  const x=untilPay();
+  if(!x)return recur('income').length?'':`<div class="head"><h2>Until your salary</h2></div><div class="card"><p class="soft">Add your salary, and this shows what you can spend until the next one.</p><div class="row" style="margin-top:12px">${btn('recur','Add salary','income')}</div></div>`;
+  const row=(l,v)=>line(l,[v]);
+  return`<div class="head"><h2>Until your salary, ${soonD(x.next)}</h2></div><div class="card"><p class="big spent ${x.left<0?'bad':''}">${unit(egp(Math.abs(x.left)))}</p><p>${x.left<0?'more than your salary covers. It comes from your savings.':`left to spend, <b>${egp(Math.floor(x.left/x.days))} a day</b> for ${x.days} ${x.days===1?'day':'days'}`}</p>
+  <details><summary>How this is worked out</summary><table><tbody>${row(x.part?'Your salary, the part since '+soonD(x.start):esc(x.r.name)+' of '+soonD(x.start),egp(x.pay))}${row('Spent since then',signed(-x.spent))}${row('Bills still to come',signed(-x.bills))}</tbody></table><p class="small" style="margin-top:8px">Savings are not counted, and zakat is left out.</p></details></div>`;
 }
 // Categories as bars, the largest first. A tap opens their entries of this month.
 const catBars=cats=>`<ul class="list entries" style="margin-top:14px">${cats.map(([id,v])=>`<li><button class="entry" data-act="cat" data-id="${esc(id)}">${icon(id?cname(id):'')}<span class="main">${esc(cname(id))}<span class="bar"><i class="${tint(id?cname(id):'')||'" style="'};width:${v/cats[0][1]*100}%"></i></span></span><span class="amt">${egp(v)}</span></button></li>`).join('')}</ul>`;
 const tm=x=>x?new Date(x).toLocaleString('en-GB',{day:'numeric',month:'short',hour:'2-digit',minute:'2-digit'}):'never';
 function livePanel(){
   const held=live(S.accounts).filter(a=>a.unit!=='EGP').map(a=>isGold(a.unit)?'G24':a.unit),s=prices.status();
-  return`<div class="head"><h2>Prices now</h2>${btn('refresh','Refresh')}</div><p class="soft">World gold, euro and dollar prices are read each minute while the app is open. Prices of gold shops and banks in Egypt are read about every 10 minutes, last at ${s.published?tm(s.published):'never'}.${prices.jobPage&&(!s.published||Date.now()-new Date(s.published)>36e5)?` <a href="${esc(prices.jobPage)}" target="_blank" rel="noopener">Collect them now</a>: press Run workflow there, and they arrive in about 5 minutes.`:''}</p><ul class="list" style="margin-top:12px">${[...new Set(['G24','EUR','USD',...held])].map(u=>{const x=rule(u),q=prices.quote(u,x),p=price(u,today());
-   return`<li><div class="main">${esc(UNITS[u])}<div class="small">${x.mode==='manual'?'Your own price.':q?(q.wide?'':esc(q.source)+(q.cut?', minus '+nf(q.cut)+' EGP':'')+'. Price from '+tm(q.time)+'.'):'No source answered, so the last saved price is used.'}${q?' '+q.all.map(z=>({edahab:'Gold shops pay ',bank:'Banks pay ',world:'World '})[z.k]+nf(z.p)).join(', ')+'.':''}</div>${q?.wide?'<div class="small bad">The sources differ by more than 5%, so check this price.</div>':''}</div><div class="end"><div class="amt">${p===null?'No price':nf(p)+' EGP'}</div><div class="row">${btn('rate','Change',u,'link')}</div></div></li>`}).join('')}</ul>`}
+  return`<div class="head"><h2>Cautious prices</h2></div><p class="soft">These value what you own. World gold, euro and dollar prices are read each minute while the app is open. Prices of gold shops and banks in Egypt are read about every 10 minutes, last at ${s.published?tm(s.published):'never'}.${prices.jobPage&&(!s.published||Date.now()-new Date(s.published)>36e5)?` <a href="${esc(prices.jobPage)}" target="_blank" rel="noopener">Collect them now</a>: press Run workflow there, and they arrive in about 5 minutes.`:''}</p><ul class="list" style="margin-top:12px">${[...new Set(['G24','EUR','USD',...held])].map(u=>{const x=rule(u),q=prices.quote(u,x),p=price(u,today());
+   return`<li><div class="main">${esc(UNITS[u])}<div class="small">${x.mode==='manual'?'Your own price.':q?(q.wide?'':esc(q.source)+(q.cut?', minus '+nf(q.cut)+' EGP':'')+'. Price from '+tm(q.time)+'.'):'No source answered, so the last saved price is used.'}${q?' '+q.all.map(z=>({edahab:'Gold shops pay ',bank:'Banks pay ',world:'World '})[z.k]+nf(z.p)).join(', ')+'.':''}</div>${q?.wide?'<div class="small bad">The sources differ too much, so the last saved price is used. Check them above.</div>':''}</div><div class="end"><div class="amt">${p===null?'No price':nf(p)+' EGP'}</div><div class="row">${btn('rate','Change',u,'link')}</div></div></li>`}).join('')}</ul>`}
 const figs={}; // what each line chart says at a point: {n, say(k), rest}
 // One line per chart: each price has its own scale, so they are never drawn on top of each other.
 function trendCharts(){
@@ -675,21 +765,22 @@ function devicePanel(){
 const V={
  start(){return!ready?trouble?`<div class="card empty"><p>Your budget could not be loaded. It is safe on GitHub.</p>${btn('retry','Try again','','go')}</div>`:'<p class="soft" role="status">Loading your budget…</p><div class="wait" aria-hidden="true"><i></i><i></i><i></i></div>':`<div class="intro"><h2>Add what you own</h2><p class="soft">Import the file made from your Excel sheet, or add accounts one by one: cash, a bank account, euros, gold.</p><div class="row" style="margin-top:22px">${filePick('Import a file')}${btn('accounts','Add an account by hand')}</div></div>`},
  home(){
-  const w=worth(),eg=egyptWorth(),m=today().slice(0,7),sp=monthSum(m,'expense'),inc=monthSum(m,'income'),cl=costs();
+  const w=worth(),m=today().slice(0,7),sp=monthSum(m,'expense'),inc=monthSum(m,'income'),cl=costs();
   const parts=[['gold','Gold'],['fx','Currency'],['cash','Pounds']].filter(([k])=>w[k]>0),gross=parts.reduce((s,[k])=>s+w[k],0);
   const caps=live(S.cats).filter(c=>c.type==='expense'&&limitFor(c,m)>0),cap=caps.reduce((s,c)=>s+limitFor(c,m),0),used=caps.reduce((s,c)=>s+(sp.by[c._id]||0),0),daysLeft=Number(monthEnd(m).slice(8))-Number(today().slice(8))+1;
   const base=monthEnd(addMonth(m,-1)),was=live(S.accounts).every(a=>a.openDate<=base)?worth(base):null,move=was&&!was.missing.length&&!w.missing.length?w.total-was.total:null;
   const todo=todoList(w,sp,caps),cats=Object.entries(sp.by).sort((a,b)=>b[1]-a[1]),latest=newest(txs()).filter(t=>t.date<=today()).slice(0,5);
   const part=(n,h)=>`<div style="order:${n}">${h}</div>`,month=parseD(m).toLocaleDateString('en-GB',{month:'long'});
   return`<div class="two home"><div class="col">
-  ${part(1,`<p class="soft">Net worth, at cautious prices</p><p class="big worth">${unit(egp(w.total))}</p>${eg?`<p class="soft egypt">In Egypt today: <b>${egp(eg.total)}</b> <span class="small">(${tm(eg.time)})</span></p>`:''}${move!==null&&Math.abs(move)>=1?`<p class="soft"><b class="${move>0?'up':''}">${signed(move)}</b> since ${showD(base).slice(0,-5)}</p>`:''}
-  ${parts.length?`<div class="own"><div class="share" aria-hidden="true">${parts.map(([k])=>`<i class="${k}" style="flex:${w[k]/gross} 1 0"></i>`).join('')}</div><div class="field">${parts.map(([k,l])=>`<div class="cell"><span class="big">${whole(w[k])}</span><span class="name"><i class="${k}"></i>${l}</span><span class="part">${nf(w[k]/gross*100,1)}%</span></div>`).join('')}</div></div>`:''}`)}
-  ${part(3,`<div class="head"><h2>Spent in ${month}</h2><a href="#activity/summary">Summary</a></div><div class="card">${paceChart(cl,sp.total)}
+  ${part(1,`<p class="soft">Net worth, at cautious prices</p><p class="big worth">${unit(egp(w.total))}</p>${move!==null&&Math.abs(move)>=1?`<p class="soft"><b class="${move>0?'up':''}">${signed(move)}</b> since ${showD(base).slice(0,-5)}</p>`:''}
+  ${parts.length?`<div class="own"><div class="share" aria-hidden="true">${parts.map(([k])=>`<i class="${k}" style="flex:${w[k]/gross} 1 0"></i>`).join('')}</div><div class="field">${parts.map(([k,l])=>`<div class="cell"><span class="big">${whole(w[k])}</span><span class="name"><i class="${k}"></i>${l}</span><span class="part">${nf(w[k]/gross*100,1)}%</span></div>`).join('')}</div></div>`:''}${marketBlock()}`)}
+  ${part(3,payCard())}
+  ${part(4,`<div class="head"><h2>Spent in ${month}</h2><a href="#activity/summary">Summary</a></div><div class="card">${paceChart(cl,sp.total)}
   ${cats.length?catBars(cats.slice(0,5)):'<p style="margin-top:6px">No spending recorded yet this month. Press Add entry (+) to add the first.</p>'}
   <div class="stats"><div><p class="big">${signed(inc.total-sp.total)}</p><p class="small">Kept this month</p></div><div>${cap?`<p class="big">${egp(Math.max(0,cap-used)/daysLeft)}</p><p class="small">Left within limits, per day</p>`:`<p><a href="#plan/limits">Set limits</a></p><p class="small">to see what is left per day</p>`}</div></div></div>`)}</div>
   <div class="col">${part(2,`<div class="head"><h2>To do</h2>${todo.length?`<span class="small">${todo.length}</span>`:''}</div><div class="card flush">${todo.length?`<ul class="list">${todo.join('')}</ul>`:'<p class="empty">Nothing to do. Bills due in the next 7 days and warnings appear here.</p>'}</div>`)}
-  ${part(4,`<div class="head"><h2>Latest entries</h2><a href="#activity">See all</a></div><div class="card flush">${days(latest,txs())||'<p class="empty">No entries yet.</p>'}</div>`)}</div></div>`},
- plan(){return planTab?P[planTab]():planList()},
+  ${part(5,`<div class="head"><h2>Latest entries</h2><a href="#activity">See all</a></div><div class="card flush">${days(latest,txs())||'<p class="empty">No entries yet.</p>'}</div>`)}</div></div>`},
+ plan(){return page?billPage(page):planTab?P[planTab]():planList()},
  accounts(){return page==='prices'?pricesPage():page?accountPage(page):accountList()},
  settings(){
   const card=(n,h)=>`<div class="card" style="order:${n}">${h}</div>`;
@@ -703,12 +794,12 @@ const CHEV=SVG('M9 6l6 6-6 6').replace('class="i"','class="i chev"');
 const goRow=(href,pic,name,sub,end='')=>`<li><a class="entry" href="#${esc(href)}">${pic}<span class="main">${name}${sub?`<span class="small">${sub}</span>`:''}</span>${end}${CHEV}</a></li>`;
 // Every account at two prices: the cautious one, which counts in the total, and what Egyptian shops and banks pay.
 function accountList(){
-  const as=live(S.accounts),w=worth(),eg=egyptWorth(),m=today().slice(0,7),none=live(S.accounts).filter(a=>balance(a)&&!egyptOf(a)).map(a=>UNITS[a.unit]);
-  const row=a=>{const b=balance(a),p=price(a.unit,today()),x=egyptOf(a),pound=a.unit==='EGP';return goRow('account/'+a._id,acctIcon(a),esc(a.name),esc([pound?'':qty(b,a.unit),a.note].filter(Boolean).join(', ')),`<span class="amt">${p===null?'No price':egp(b*p)}${pound?'':`<span class="small">${x?'In Egypt '+egp(x.v):'No Egyptian price'}</span>`}</span>`)};
+  const as=live(S.accounts),w=worth(),m=today().slice(0,7);
+  const row=a=>{const b=balance(a),p=price(a.unit,today()),x=marketOf(a,'egypt'),y=marketOf(a,'world'),pound=a.unit==='EGP';return goRow('account/'+a._id,acctIcon(a),esc(a.name),esc([pound?'':qty(b,a.unit),a.note].filter(Boolean).join(', ')),`<span class="amt">${p===null?'No price':egp(b*p)}${pound?'':`<span class="small">${y?'Global '+egp(y.v):'No global price'}</span><span class="small">${x?'In Egypt '+egp(x.v):'No Egyptian price'}</span>`}</span>`)};
   const block=(title,a)=>a.length?`<div class="head"><h2>${title}</h2></div><div class="card flush"><ul class="list entries">${a.map(row).join('')}</ul></div>`:'';
   const first=as.map(a=>a.openDate).sort()[0]?.slice(0,7)||m,ms=[];for(let i=11;i>=0;i--){const k=addMonth(m,-i);if(k>=first)ms.push(k)}
   if(!as.length)return`<div class="card empty"><p>No accounts yet. Add your cash, bank account, euros or gold.</p>${btn('accounts','Add account','','go')}</div>`;
-  return`<div class="two"><div class="col"><div style="order:1"><div class="both"><div><p class="big">${whole(w.total)}</p><p class="small">Cautious total, EGP</p></div><div><p class="big">${eg?whole(eg.total):'Not known'}</p><p class="small">${eg?'In Egypt, EGP':none.length?'No Egyptian price for '+esc([...new Set(none)].join(', ')):'Egyptian prices have not arrived yet'}</p></div></div>
+  return`<div class="two"><div class="col"><div style="order:1"><p class="soft">Cautious total</p><p class="big worth">${unit(egp(w.total))}</p>${marketBlock()}
   <p class="soft" style="margin-top:12px">Without gold: <b>${egp(w.fx+w.cash)}</b></p>
   <div class="pair">${btn('buy','Buy','','go')}${btn('sell','Sell')}</div></div>
   <div style="order:2">${block('Gold and currency',as.filter(a=>a.unit!=='EGP'))}${block('Egyptian pounds',as.filter(a=>a.unit==='EGP'))}</div></div>
@@ -718,22 +809,44 @@ function accountList(){
 // One account: what it is worth at both prices, the gain, what was bought and sold, and its latest entries.
 function accountPage(id){
   const a=live(S.accounts).find(a=>a._id===id);if(!a)return'<div class="card empty"><p>This account is not here. It may have been deleted; the history can bring it back.</p><a class="btn" href="#accounts">All accounts</a></div>';
-  const b=balance(a),p=price(a.unit,today()),u=a.unit,pound=u==='EGP',each=isGold(u)?'a gram':'for 1 '+u,x=egyptOf(a),g=gains()[id]||{},avg=g.known>1e-6?g.cost/g.known:null,gain=avg===null||p===null?null:g.known*p-g.cost,part=avg!==null&&g.known<g.q-1e-6;
+  const b=balance(a),p=price(a.unit,today()),u=a.unit,pound=u==='EGP',each=isGold(u)?'a gram':'for 1 '+u,x=marketOf(a,'egypt'),y=marketOf(a,'world'),g=gains()[id]||{},avg=g.known>1e-6?g.cost/g.known:null,gain=avg===null||p===null?null:g.known*p-g.cost,part=avg!==null&&g.known<g.q-1e-6;
   const r=rule(isGold(u)?'G24':u),q=pound?null:prices.quote(isGold(u)?'G24':u,r),from=r.mode==='manual'?'your own price':q&&liveQuote(isGold(u)?'G24':u)?(q.all.find(z=>z.p===q.raw)?.k==='world'?'world price':'what Egypt pays')+(q.cut?', minus '+nf(q.cut):''):'last saved price';
   const mine=newest(txs()).filter(t=>t.acct===id||t.to===id),tr=mine.filter(t=>t.type==='transfer'&&unitOf(t.acct)!==unitOf(t.to)),buys=pound?[]:tr.filter(t=>t.to===id),sells=pound?[]:tr.filter(t=>t.acct===id),row=(l,s,v)=>`<li><div class="main">${l}<div class="small">${s}</div></div><div class="amt">${v}</div></li>`;
   return`<div class="two"><div class="col"><div style="order:1"><p class="big worth">${p===null?'No price':unit(egp(b*p))}</p><p class="soft">${esc([pound?'':qty(b,u),a.note].filter(Boolean).join('. '))}</p>
   <div class="pair">${pound?btn('count','Correct the balance',id):btn('buy','Buy',id,'go')+btn('sell','Sell',id)}</div></div>
-  ${pound?'':`<div style="order:2"><div class="head"><h2>What it is worth</h2></div><div class="card flush"><ul class="list">${row('Cautious price',(p===null?'':nf(p)+' EGP '+each+', ')+from,p===null?'No price':egp(b*p))}${row('In Egypt',x?`${nf(x.p)} EGP ${each}, what ${isGold(u)?'gold shops':'banks'} pay (${tm(x.t)})`:'No Egyptian price is read for this.',x?egp(x.v):'Not known')}${row('Your gain',avg===null?'What you paid is not recorded, so no gain is shown.':'You paid '+nf(avg)+' on average'+(part?' for '+esc(qty(g.known,u))+' of it':'')+'. At the cautious price.',gain===null?'':`<span class="${gain<0?'bad':'up'}">${signed(gain)}</span><div class="small">${pct(gain,g.cost)}</div>`)}${Math.abs(g.sold||0)>=1?row('Gain on sales','So far',`<span class="${g.sold<0?'bad':'up'}">${signed(g.sold)}</span>`):''}</ul></div></div>`}
+  ${pound?'':`<div style="order:2"><div class="head"><h2>What it is worth</h2></div><div class="card flush"><ul class="list">${row('Cautious price',(p===null?'':nf(p)+' EGP '+each+', ')+from,p===null?'No price':egp(b*p))}${row('Global price',y?`${nf(y.p)} EGP ${each} (${tm(y.t)})`:'No source answered.',y?egp(y.v):'Not known')}${row('In Egypt',x?`${nf(x.p)} EGP ${each}, what ${isGold(u)?'gold shops':'banks'} pay (${tm(x.t)})`:'No Egyptian price is announced for this.',x?egp(x.v):'Not known')}${x&&y?row('Egypt against global',gap(x.p,y.p)+' EGP '+each,signed(x.v-y.v)):''}${row('Your gain',avg===null?'What you paid is not recorded, so no gain is shown.':'You paid '+nf(avg)+' on average'+(part?' for '+esc(qty(g.known,u))+' of it':'')+'. At the cautious price.',gain===null?'':`<span class="${gain<0?'bad':'up'}">${signed(gain)}</span><div class="small">${pct(gain,g.cost)}</div>`)}${Math.abs(g.sold||0)>=1?row('Gain on sales','So far',`<span class="${g.sold<0?'bad':'up'}">${signed(g.sold)}</span>`):''}</ul></div></div>`}
   <div style="order:5"><div class="card flush"><ul class="list entries">${[...(pound?[]:[['count','Correct the balance','When the app and reality differ']]),['edit-accounts','Edit account','Name, opening balance, note']].map(([k,l,s])=>`<li><button class="entry" data-act="${k}" data-id="${esc(id)}"><span class="main">${l}<span class="small">${s}</span></span>${CHEV}</button></li>`).join('')}${pound?'':goRow('accounts/prices','','Prices','Change which price is used')}</ul></div></div></div>
   <div class="col">${pound?'':`<div style="order:3"><div class="head"><h2>Purchases</h2></div><div class="card flush">${buys.length?`<ul class="list entries">${buys.map(t=>{const paid=t.amount*(price(unitOf(t.acct),t.date)??0),now=t.toAmount*(p??0),d=now-paid;
    return`<li><button class="entry" data-act="edit-tx" data-id="${esc(t._id)}"><span class="main">${esc(qty(t.toAmount,u))} for ${esc(qty(t.amount,unitOf(t.acct)))}<span class="small">${showD(t.date)}. Paid ${nf(paid/t.toAmount)} EGP each.${t.note?' '+esc(t.note):''}</span></span><span class="amt">${egp(now)}<span class="small ${d<0?'bad':'up'}">${signed(d)}${pct(d,paid)}</span></span></button></li>`}).join('')}</ul>`:'<p class="empty">No purchases yet.</p>'}</div>${buys.length?'<p class="small" style="margin-top:8px">A new purchase usually starts with a small loss: you pay the shop’s higher price and charges, while the app uses the cautious lower one.</p>':''}
   ${sells.length?`<div class="head"><h2>Sales</h2></div><div class="card flush"><ul class="list entries">${sells.map(t=>`<li><button class="entry" data-act="edit-tx" data-id="${esc(t._id)}"><span class="main">${esc(qty(t.amount,u))}<span class="small">${showD(t.date)}. Sold at ${nf(t.toAmount/t.amount)} ${uname(unitOf(t.to))} each.${t.note?' '+esc(t.note):''}</span></span><span class="amt">${esc(qty(t.toAmount,unitOf(t.to)))}</span></button></li>`).join('')}</ul></div>`:''}</div>`}
   <div style="order:4"><div class="head"><h2>Latest entries</h2>${mine.length?btn('acct','See all',id,'link'):''}</div><div class="card flush">${days(mine.slice(0,6),mine)||'<p class="empty">No entries yet.</p>'}</div></div></div></div>`;
 }
-const pricesPage=()=>`<div class="two"><div class="col"><div class="card" style="order:1">${livePanel()}</div></div><div class="col"><div class="card" style="order:2"><div class="head"><h2>Price history</h2>${btn('price','Add a price')}</div><p class="soft">Past months keep the price that applied then.</p><ul class="list" style="margin-top:12px">${live(S.prices).sort((a,b)=>(b.date+b.at).localeCompare(a.date+a.at)).slice(0,12).map(p=>`<li><div class="main">${esc(UNITS[p.unit]||p.unit)}<div class="small">${showD(p.date)}${p.source?', '+esc(p.source):''}</div></div><div class="amt">${nf(p.price)} EGP</div>${p.auto?'':btn('edit-prices','Edit',p._id,'link')}</li>`).join('')||'<li>No prices saved yet.</li>'}</ul></div></div></div>${prices.trend()?.rows?.length>1?`<div class="card">${trendCharts()}</div>`:''}`;
+// Global and Egyptian prices of one unit, their difference, and whether every source still answers.
+function comparePanel(){
+  const held=live(S.accounts).filter(a=>a.unit!=='EGP').map(a=>isGold(a.unit)?'G24':a.unit),at=x=>x?`<div class="small ${x.old?'bad':''}">${ymd(new Date(x.t))===today()?new Date(x.t).toLocaleTimeString('en-GB',{hour:'2-digit',minute:'2-digit'}):soonD(ymd(new Date(x.t)))}</div>`:'';
+  return`<div class="head"><h2>Global and Egypt</h2>${btn('refresh','Refresh')}</div><table class="compare">${cols(['In EGP','Global','Egypt','Egypt is'])}<tbody>${[...new Set(['G24','EUR','USD',...held])].map(u=>{const{world:w,egypt:e}=prices.both(u);return line(u==='G24'?'Gold 24K, 1&nbsp;g':UNITS[u].replace(/ \(.*/,''),[w?nf(w.p)+at(w):'No answer',e?nf(e.p)+at(e):'Not announced',w&&e?gap(e.p,w.p).replace(' (','<div class="small">').replace(')','</div>'):''])}).join('')}</tbody></table>
+  <p class="soft" style="margin-top:8px">Egypt is what gold shops and banks pay you. Nothing is taken off here.</p>
+  <ul class="list health" style="margin-top:12px">${prices.health().map(s=>`<li><div class="main">${s.n}<div class="small">${s.t?'Last answer '+tm(s.t):'No answer yet'}</div></div><span class="${s.ok?'up':'bad'}">${s.ok?'Works':'Late'}</span></li>`).join('')}</ul>`;
+}
+const pricesPage=()=>`<div class="two"><div class="col"><div class="card" style="order:1">${comparePanel()}</div><div class="card" style="order:2">${livePanel()}</div></div><div class="col"><div class="card" style="order:3"><div class="head"><h2>Price history</h2>${btn('price','Add a price')}</div><p class="soft">Past months keep the price that applied then.</p><ul class="list" style="margin-top:12px">${live(S.prices).sort((a,b)=>(b.date+b.at).localeCompare(a.date+a.at)).slice(0,12).map(p=>`<li><div class="main">${esc(UNITS[p.unit]||p.unit)}<div class="small">${showD(p.date)}${p.source?', '+esc(p.source):''}</div></div><div class="amt">${nf(p.price)} EGP</div>${p.auto?'':btn('edit-prices','Edit',p._id,'link')}</li>`).join('')||'<li>No prices saved yet.</li>'}</ul></div></div></div>${prices.trend()?.rows?.length>1?`<div class="card">${trendCharts()}</div>`:''}`;
 let planTab='',per='month',span='month';
 const line=(l,a,c='')=>`<tr class="${c}"><th scope="row">${l}</th>${a.map(x=>`<td>${x}</td>`).join('')}</tr>`,cols=a=>`<thead><tr>${a.map((x,i)=>`<${i?'th scope="col"':'td'}>${x}</${i?'th':'td'}>`).join('')}</tr></thead>`,whole=n=>hid?DOTS:nf(Math.round(n),0);
-const recRow=x=>`<li><button class="entry" data-act="edit-recur" data-id="${esc(x._id)}">${icon(x.cat?cname(x.cat):x.name,x.type==='income')}<span class="main">${esc(x.name)}<span class="small">${dues(x,today()).length>1?dues(x,today()).length+' not recorded, since ':x.next<=today()?'Not recorded for ':'Next '}${showD(x.next)}${x.cat?', '+esc(cname(x.cat)):''}</span></span><span class="amt">${esc(qty(x.amount,unitOf(x.acct)||'EGP'))}</span></button></li>`;
+const recRow=x=>`<li><a class="entry" href="#bill/${esc(x._id)}">${icon(x.cat?cname(x.cat):x.name,x.type==='income')}<span class="main">${esc(x.name)}<span class="small">${dues(x,today()).length>1?dues(x,today()).length+' not recorded, since ':x.next<=today()?'Not recorded for ':x.once?'Due ':'Next '}${showD(x.next)}${x.of?', payment '+nrOf(x)+' of '+x.of:''}${x.cat?', '+esc(cname(x.cat)):''}</span></span><span class="amt">${x.vary?'about ':''}${esc(qty(x.amount,unitOf(x.acct)||'EGP'))}</span>${CHEV}</a></li>`;
+const nrOf=r=>r.of-dues(r,r.end).length+1; // which payment is next
+// What was paid for a bill: recorded from it, or typed by hand under the same name.
+const paidFor=r=>newest(txs()).filter(t=>t._id.startsWith('r-'+r._id+'-')||t.type===r.type&&t.payee?.trim().toLowerCase()===r.name.trim().toLowerCase());
+function billPage(id){
+  const r=live(S.recur).find(r=>r._id===id);if(!r)return'<div class="card empty"><p>This bill is not here. It may have been deleted; the history can bring it back.</p><a class="btn" href="#plan/bills">All bills</a></div>';
+  const u=unitOf(r.acct)||'EGP',inc=r.type==='income',done=over(r),n=done?0:dues(r,today()).length,all=paidFor(r),y=today().slice(0,4),same=all.filter(t=>(unitOf(t.acct)||'EGP')===u),sum=a=>a.reduce((s,t)=>s+t.amount,0),ys=same.filter(t=>t.date.startsWith(y)),row=(l,v)=>v?`<li><div class="main soft">${l}</div><div class="val">${v}</div></li>`:'';
+  const d=same.length>1?same[0].amount-same[1].amount:0,left=r.end&&!r.once?dues(r,r.end):[];
+  return`<div class="two"><div class="col"><div style="order:1"><p class="big worth">${r.vary?'<small>about</small> ':''}${unit(esc(qty(r.amount,u)))}</p>
+  <p class="${n&&r.next<today()&&!/day$/.test(r.every)?'bad':'soft'}">${done?r.once?'Paid. Nothing is left to do.':'Finished. Nothing is left to pay.':n>1?n+' not recorded, since '+showD(r.next):r.next<today()?'Not recorded for '+showD(r.next):r.next===today()?'Due today':(r.once?'Due ':'Next ')+showD(r.next)+', in '+daysTo(today(),r.next)+(daysTo(today(),r.next)===1?' day':' days')}</p>
+  ${done?'':`<div class="pair">${n>1&&!r.vary?btn('postall','Record all',id,'go'):btn('post',inc?'Record it':'I paid it',id,'go')}${r.vary?'':btn('pay','Another amount',id)}</div>`}</div>
+  <div style="order:3"><div class="head"><h2>Details</h2></div><div class="card flush"><ul class="list">${row('Repeats',r.once?'Does not repeat':EVERY[r.every][0])}${row('Payment',r.of&&!done?nrOf(r)+' of '+r.of:'')}${row('Still to pay',left.length?esc(qty(r.amount*left.length,u))+', until '+showD(left.at(-1)):'')}${row('A month',!r.once&&r.every!=='month'?egp(recEgp(r)*EVERY[r.every][2]/12):'')}${row(inc?'Who pays you':'Company',esc(r.firm||''))}${row('Number',esc(r.ref||''))}${row('Category',r.cat?esc(cname(r.cat)):'')}${row('Account',esc(aname(r.acct)))}${row('Note',esc(r.note||''))}</ul></div>
+  <div class="card flush"><ul class="list entries"><li><button class="entry" data-act="edit-recur" data-id="${esc(id)}"><span class="main">${inc?'Edit income':'Edit bill'}<span class="small">Amount, date, company, number, when it ends</span></span>${CHEV}</button></li>${done||r.once?'':`<li><button class="entry" data-act="skip" data-id="${esc(id)}"><span class="main">Skip this time<span class="small">Goes on to the next date, without an entry</span></span>${CHEV}</button></li>`}${done?'':`<li><button class="entry" data-act="remind" data-id="${esc(id)}"><span class="main">Remind me in Calendar<span class="small">On the day, also when this app is closed</span></span>${CHEV}</button></li>`}</ul></div></div></div>
+  <div class="col"><div style="order:2"><div class="head"><h2>${inc?'Received':'Paid'} so far</h2>${ys.length?`<span class="small">${esc(qty(sum(ys),u))} in ${y}</span>`:''}</div>
+  ${d&&!r.once?`<p class="hint">The last one was ${esc(qty(Math.abs(d),u))} ${d>0?'more':'less'} than the one before${pct(d,same[1].amount)}.</p>`:''}<div class="card flush">${days(all.slice(0,12),all)||`<p class="empty">Nothing recorded yet.</p>`}</div></div></div></div>`;
+}
 const left=x=>`<span class="${x.total<0?'bad':''}">${about(x.total)}</span><div class="small ${x.cash<0?'bad':''}">${about(x.cash)}</div>`,THEN='Total then<div class="small">pounds part</div>';
 const late=()=>{const b=waiting('expense'),i=waiting('income');return b||i?` This includes ${[b?egp(b)+' of bills':'',i?egp(i)+' of income':''].filter(Boolean).join(' and ')} already due but not recorded yet.`:''};
 // Planned bills week by week, month by month or year by year, with the total that would be left after each.
@@ -773,7 +886,8 @@ const P={
   const block=(title,every,rows,sum)=>`<div class="every"><div class="title"><h3>${title}</h3><div class="row">${rows.length?`<span class="amt">${sum}</span>`:'<span class="small">None yet</span>'}<button class="link" data-act="recur" data-id="${every}" aria-label="Add: ${title}">Add</button></div></div>${rows.length?`<ul class="list">${rows.map(recRow).join('')}</ul>`:''}</div>`;
   const group=(k,title)=>{const a=recur('expense',k);return k==='workday'&&!a.length?'':block(title,k,a,egp(a.reduce((n,x)=>n+recEgp(x),0))+' a '+EVERY[k][1])},inc=recur('income');
   const x=o.cols,num2=k=>x.map(c=>whole(c[k]));
-  return`<div class="cols"><div><div class="head"><h2>Every bill and income</h2>${btn('recur','Add bill','month','go')}</div>${any?'<p class="hint">Tap a bill to change it.</p>':''}${group('day','Daily bills')}${group('workday','Working day bills')}${group('week','Weekly bills')}${group('month','Monthly bills')}${group('year','Yearly bills')}${yb?`<p class="all"><span>All planned bills</span><span class="amt">${egp(yb/12)} a month</span></p>`:''}${block('Income','income',inc,egp(yi/12)+' a month')}</div>
+  const once=recur('expense','once').sort((a,b)=>a.next.localeCompare(b.next)),past=live(S.recur).filter(over);
+  return`<div class="cols"><div><div class="head"><h2>Every bill and income</h2>${btn('bill','Add bill','','go')}</div>${any?'<p class="hint">Tap a bill to see what you paid, or to change it.</p>':''}${once.length?block('Bills that come once','once',once,egp(once.reduce((n,x)=>n+recEgp(x),0))):''}${group('day','Daily bills')}${group('workday','Working day bills')}${group('week','Weekly bills')}${group('month','Monthly bills')}${group('year','Yearly bills')}${any?`<p style="margin:8px 0">${btn('remindall','Remind me in Calendar')}</p>`:''}${yb?`<p class="all"><span>All planned bills</span><span class="amt">${egp(yb/12)} a month</span></p>`:''}${block('Income','income',inc,egp(yi/12)+' a month')}${past.length?`<details><summary>Finished (${past.length})</summary><ul class="list entries">${past.map(r=>goRow('bill/'+r._id,icon(r.cat?cname(r.cat):r.name,r.type==='income'),esc(r.name),r.once?'Paid once':'Ended '+showD(r.end),`<span class="amt">${esc(qty(r.amount,unitOf(r.acct)||'EGP'))}</span>`)).join('')}</ul></details>`:''}</div>
   <div><div class="head"><h2>What they add up to, in EGP</h2></div>${any?`<table>${cols(['','Bills','Income','Left over'])}<tbody>${[['A day',365.25],['A week',365.25/7],['A month',12],['A year',1]].map(([l,n])=>line(l,[whole(yb/n),whole(yi/n),whole((yi-yb)/n)],l==='A month'?'sum':'')).join('')}</tbody></table>`:'<p>Add a bill, and the app shows what all of them cost a day, a week, a month and a year.</p>'}
   <div class="head"><h2>What to expect, in EGP</h2></div>${o.any?`<table>${cols(['','This month','Next month'])}<tbody>${line('Already spent',[whole(x[0].spent),whole(0)])}${line('Bills to come',num2('bills'))}${line('Everyday spending to come',num2('ever'))}${line('Expected spending',num2('total'),'sum')}${line('Income to come',num2('inn'))}${line('Pounds left at the end',x.map(c=>`<span class="${c.cash<0?'bad':''}">${about(c.cash)}</span>`),'sum')}</tbody></table>`:''}
   <p class="soft" style="margin-top:10px">${o.e.perDay!==null?`Everyday spending is about ${egp(o.e.perDay)} a day, from your last ${o.e.days} days of entries. This is an estimate.`:`Everyday spending can be predicted after 14 days of entries. You have ${o.e.days} so far${o.any?', so only bills are counted here':''}.`}</p></div></div>
@@ -802,7 +916,7 @@ P.zakat=()=>{
   if(dip)notes.push(`By your entries, your savings were below the minimum on ${showD(dip)}. The year then starts again on the day they reach it, so check your zakat day.`);
   if(x.ok&&Math.abs(o.total/o.min-1)<.1)notes.push('Your savings are close to the minimum. Check the price of gold on your zakat day.');
   if(x.ok&&['G24',...x.rows.filter(r=>r.on).map(r=>r.a.unit)].some(u=>u!=='EGP'&&!prices.top(isGold(u)?'G24':u)))notes.push('No price source answered, so the last saved price is used. It is the cautious one and may be too low for zakat, so check it before you save.');
-  if(prices.quote('G24')?.wide)notes.push('The sources for the gold price differ by more than 5%. Check it before you save.');
+  if(prices.quote('G24')?.wide)notes.push('The sources for the gold price differ a lot. Check it before you save.');
   const top=owe?['Left to pay for '+owe.y,owe.left]:open?[`Zakat for ${cur.y}, due since ${showD(cur.date)}`,cur.due]:['Zakat, if it were due today',x.due];
   const row=r=>`<li>${acctIcon(r.a)}<div class="main">${esc(r.a.name)}<div class="small">${esc(qty(r.b,r.a.unit))}${r.a.unit!=='EGP'&&r.p!==null?' at '+nf(r.p)+' EGP':''}${r.b<0&&!r.on?'. Take it off only if it must be paid now.':''}</div></div><div class="end"><div class="amt ${r.on?'':'small'}">${r.on?egp(r.v):r.b<0?'Not taken off':'Not counted'}</div>${btn(r.b<0?'zdebt':'zout',r.b<0?(r.on?'Do not take off':'Take off'):r.on?'Leave out':'Count it',r.a._id,'link')}</div></li>`;
   const year=k=>`<li class="wrapm"><div class="main">${k.y}<div class="small">${k.x?`${showD(k.date)}. ${egp(k.x.total)} counted, 21K gold at ${nf(k.x.gram)} EGP a gram.`:'Due since '+showD(k.date)+', not saved yet.'}</div>${k.x&&k.due?`<div class="bar"><i class="save" style="width:${Math.min(100,k.paid/k.due*100)}%"></i></div><div class="small">${egp(k.paid)} paid${k.left?', '+egp(k.left)+' left':''}</div>`:''}</div><div class="amt">${k.due?egp(k.due):'Nothing due'}</div><div class="row">${k.x&&k.left&&k!==owe?btn('zpay','Record a payment',k.y):''}${btn('zyear',k.x?'Work it out again':'Work it out',k.y,k.x?'link':'')}</div></li>`,list=ys?ys.list.filter(k=>!(open&&k===cur)):[];
@@ -926,14 +1040,14 @@ function shareList(){
   ${low&&low.have-low.want<-5?`<p style="margin-top:8px">Putting new savings into <b>${low.l.toLowerCase()}</b> closes the gap without selling anything.</p>`:''}
   ${s.months?`<p style="margin-top:8px">${spent.length?`Safety money: your pounds cover <b>${nf(w.cash/avg,1)} months</b> of spending. You want ${nf(s.months,1)}, which is ${egp(s.months*avg)}.`:'Safety money: this needs at least one full month of recorded spending.'}</p>`:''}`;
 }
-const LAB={solar:'Zakat date',way:'Savings from salary',paidTo:'Zakat paid up to',young:'Younger than a year',pay:'Salary a month',used:'Spent a month',margin:'Margin %',hday:'Hijri day',start:'First reached the minimum',hmonth:'Hijri month',debt:'Debts due now',need:'Saved for a need',out:'Left out',debts:'Debts taken off',gram:'21K gold, a gram',total:'Counted',min:'Minimum',due:'Zakat',deduct:'Taken off',cost:'Paid for each',want:'Price to wait for',done:'Done on',gold:'Gold %',fx:'Currency %',cash:'Pounds %',months:'Safety months',mode:'Price used',type:'Type',amount:'Amount',acct:'Account',to:'To account',toAmount:'Amount received',cat:'Category',date:'Date',payee:'Payee',note:'Note',name:'Name',unit:'Unit',opening:'Opening balance',openDate:'Opening date',price:'Price',source:'Source',limits:'Limits',every:'Repeats',next:'Next due',target:'Target',by:'Target date',deleted:'Deleted'};
-function fval(k,v){if(v===null||v==='')return'empty';if(k==='acct'||k==='to')return aname(v);if(k==='cat')return cname(v);if(k==='limits')return Object.entries(v).map(([m,n])=>m+': '+(hid?DOTS:nf(n))).join(', ')||'none';if(k==='deleted')return v?'yes':'no';if(k==='out'||k==='debts')return v.map(aname).join(', ')||'none';if(k==='hmonth')return HM[v-1][0];if(k==='every')return EVERY[v]?.[0]||v;if(typeof v==='number')return hid?DOTS:nf(v,4);return/date|next|by|done|start/i.test(k)?showD(v):String(v)}
+const LAB={no:'Not suggested',bill:'Bill',once:'Comes once',end:'Last payment',of:'Payments in all',vary:'Different each time',firm:'Company',ref:'Number',solar:'Zakat date',way:'Savings from salary',paidTo:'Zakat paid up to',young:'Younger than a year',pay:'Salary a month',used:'Spent a month',margin:'Margin %',hday:'Hijri day',start:'First reached the minimum',hmonth:'Hijri month',debt:'Debts due now',need:'Saved for a need',out:'Left out',debts:'Debts taken off',gram:'21K gold, a gram',total:'Counted',min:'Minimum',due:'Zakat',deduct:'Taken off',cost:'Paid for each',want:'Price to wait for',done:'Done on',gold:'Gold %',fx:'Currency %',cash:'Pounds %',months:'Safety months',mode:'Price used',type:'Type',amount:'Amount',acct:'Account',to:'To account',toAmount:'Amount received',cat:'Category',date:'Date',payee:'Payee',note:'Note',name:'Name',unit:'Unit',opening:'Opening balance',openDate:'Opening date',price:'Price',source:'Source',limits:'Limits',every:'Repeats',next:'Next due',target:'Target',by:'Target date',deleted:'Deleted'};
+function fval(k,v){if(v===null||v==='')return'empty';if(k==='acct'||k==='to')return aname(v);if(k==='cat')return cname(v);if(k==='limits')return Object.entries(v).map(([m,n])=>m+': '+(hid?DOTS:nf(n))).join(', ')||'none';if(typeof v==='boolean')return v?'yes':'no';if(k==='no')return v.join(', ')||'none';if(k==='out'||k==='debts')return v.map(aname).join(', ')||'none';if(k==='hmonth')return HM[v-1][0];if(k==='every')return EVERY[v]?.[0]||v;if(typeof v==='number')return hid?DOTS:nf(v,4);return/date|next|by|done|start|^end$/i.test(k)?showD(v):String(v)}
 function traces(){
   const out=[],add=(kind,col,r)=>(r.log||[]).forEach((e,i)=>out.push({kind,col,r,e,i}));
   LISTS.forEach(k=>S[k].forEach(r=>add(k,k,r)));Object.entries(txParts).forEach(([c,a])=>a.forEach(r=>add('tx',c,r)));
   return out.sort((a,b)=>b.e.t.localeCompare(a.e.t));
 }
-const rname=(k,r)=>k==='tx'?(r.payee||{expense:'Spending',income:'Income',transfer:'Transfer',adjust:'Correction'}[r.type])+' '+qty(r.amount,unitOf(r.acct)||'EGP'):k==='prices'||k==='rates'?UNITS[r.unit]+' price':k==='moves'?'planned move':k==='plan'?r._id==='sim'?'what-if changes':r._id==='zakat'?'zakat settings':r.y?'zakat for '+r.y:'division of money':r.name;
+const rname=(k,r)=>k==='tx'?(r.payee||{expense:'Spending',income:'Income',transfer:'Transfer',adjust:'Correction'}[r.type])+' '+qty(r.amount,unitOf(r.acct)||'EGP'):k==='prices'||k==='rates'?UNITS[r.unit]+' price':k==='moves'?'planned move':k==='plan'?r._id==='sim'?'what-if changes':r._id==='zakat'?'zakat settings':r._id==='hints'?'suggestions':r.y?'zakat for '+r.y:'division of money':r.name;
 // Activity, Summary: what was really spent, by day, week or month.
 function summary(){
   const t=today(),m=t.slice(0,7),list=costs();
@@ -947,7 +1061,7 @@ function summary(){
 }
 function drawActivity(){
   const q=$('f-q').value.trim().toLowerCase(),ty=$('f-type').value,ac=$('f-acct').value,mo=$('f-month').value,ca=$('f-cat').value;
-  const a=newest(txs()).filter(t=>(!ty||t.type===ty)&&(!ac||t.acct===ac||t.to===ac)&&(!ca||(ca==='none'?!t.cat&&(t.type==='expense'||t.type==='income'):t.cat===ca))&&(!mo||t.date.startsWith(mo))&&(!q||[t.payee,t.note,cname(t.cat),aname(t.acct)].join(' ').toLowerCase().includes(q)));
+  const a=newest(txs()).filter(t=>(!ty||(ty==='bill'?isBill(t)&&t.type==='expense':t.type===ty))&&(!ac||t.acct===ac||t.to===ac)&&(!ca||(ca==='none'?!t.cat&&(t.type==='expense'||t.type==='income'):t.cat===ca))&&(!mo||t.date.startsWith(mo))&&(!q||[t.payee,t.note,cname(t.cat),aname(t.acct)].join(' ').toLowerCase().includes(q)));
   const sum=k=>a.filter(t=>t.type===k).reduce((s,t)=>s+inEgp(t),0),out=sum('expense'),inn=sum('income');
 const on=[['f-q',q&&'“'+q+'”'],['f-type',ty&&$('f-type').selectedOptions[0].text],['f-acct',ac&&aname(ac)],['f-cat',ca&&(ca==='none'?'Uncategorised':cname(ca))],['f-month',mo&&parseD(mo).toLocaleDateString('en-GB',{month:'long',year:'numeric'})]].filter(x=>x[1]),n=on.filter(x=>x[0]!=='f-q').length;
   $('f-open').textContent=n?`Filter (${n})`:'Filter';
@@ -992,6 +1106,7 @@ function paint(el,h){
 const PLANS={bills:'Bills and salary',limits:'Spending limits',goals:'Goals',whatif:'What if',zakat:'Zakat',statement:'Zakat statement'};
 function where(){
   if(view==='accounts'&&page)return{title:page==='prices'?'Prices':live(S.accounts).find(a=>a._id===page)?.name||'Account',up:['accounts','Accounts']};
+  if(view==='plan'&&page){const r=live(S.recur).find(r=>r._id===page);return{title:r?.name||'Bill',up:['plan/bills','Bills and salary']}}
   if(view==='plan')return planTab?{title:PLANS[planTab],up:planTab==='statement'?['plan/zakat','Zakat']:['plan','Plan']}:{title:'Plan'};
   return{title:{home:'Home',activity:'Activity',accounts:'Accounts',settings:'Settings'}[view],up:view==='settings'?['home','Home']:null};
 }
@@ -1001,8 +1116,8 @@ let queued=false;const redraw=()=>{if(!queued){queued=true;requestAnimationFrame
 const OLD={'':'home',overview:'home',invest:'accounts',trace:'activity/history'};
 function route(){
   let to=location.hash.slice(1),[h,t]=to.split('/');
-  const go=OLD[h]||(V[h]&&h!=='start'||h==='activity'||h==='account'&&t?null:'home');if(go){to=go;[h,t]=go.split('/');history.replaceState(history.state,'','#'+to)}
-  view=h==='account'?'accounts':h;page=h==='account'?decodeURIComponent(t):h==='activity'&&['summary','history'].includes(t)||h==='accounts'&&t==='prices'?t:'';planTab=h==='plan'&&P[t]?t:'';if(planTab!=='statement')zTo='';draw();
+  const go=OLD[h]||(V[h]&&h!=='start'||h==='activity'||(h==='account'||h==='bill')&&t?null:'home');if(go){to=go;[h,t]=go.split('/');history.replaceState(history.state,'','#'+to)}
+  view=h==='account'?'accounts':h==='bill'?'plan':h;page=h==='account'||h==='bill'?decodeURIComponent(t):h==='activity'&&['summary','history'].includes(t)||h==='accounts'&&t==='prices'?t:'';planTab=h==='plan'&&P[t]?t:'';if(planTab!=='statement')zTo='';draw();
 }
 // Every page you visit has a number and remembers how far it was scrolled, so Back returns to the same place.
 history.scrollRestoration='manual';const places={};let place=history.state?.k||Date.now();history.replaceState({k:place},'');
@@ -1023,11 +1138,30 @@ FILTERS.forEach(i=>$(i).addEventListener('input',()=>{moreA=100;drawActivity()})
 /* ---------- actions ---------- */
 const cell=s=>{s=String(s??'');if(/^[=+\-@\t]/.test(s)&&isNaN(s))s="'"+s;return/[",\n\r]/.test(s)?'"'+s.replace(/"/g,'""')+'"':s};
 function savefile(name,data){const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([data]));a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(a.href),6e4)}
+// Bills as calendar events at 9:00 on their day, with an alert. Only the name is in it, never an amount.
+function calendar(list){
+  const safe=s=>String(s).replace(/[\\;,]/g,'\\$&').replace(/\s+/g,' ').trim(),d8=d=>d.replace(/-/g,''),size=new TextEncoder;
+  const fold=l=>{let out='',n=0;for(const c of l){const b=size.encode(c).length;if(n+b>73){out+='\r\n ';n=1}out+=c;n+=b}return out}; // a line may hold 75 bytes
+  const last=d=>d>28?`BYMONTHDAY=${Array.from({length:d-27},(_,i)=>28+i).join()};BYSETPOS=-1`:'BYMONTHDAY='+d; // the 31st is the last day in a shorter month
+  const RULE={day:()=>'FREQ=DAILY',workday:()=>'FREQ=WEEKLY;BYDAY=SU,MO,TU,WE,TH',week:()=>'FREQ=WEEKLY',month:r=>'FREQ=MONTHLY;'+last(r.day),year:r=>'FREQ=YEARLY'+(r.day===29&&r.next.slice(5,7)==='02'?';BYMONTH=2;'+last(29):'')};
+  const lines=['BEGIN:VCALENDAR','VERSION:2.0','PRODID:-//Budget Tracker//EN','CALSCALE:GREGORIAN'];
+  for(const r of list){
+    let d=r.next;while(d<today()&&!(r.end&&nextDue({...r,next:d})>r.end))d=nextDue({...r,next:d}); // not in the past
+    lines.push('BEGIN:VEVENT','UID:'+r._id+'@budget-tracker','DTSTAMP:'+new Date().toISOString().replace(/[-:]|\.\d+/g,''),'DTSTART:'+d8(d)+'T090000','DURATION:PT15M','SUMMARY:'+safe((r.type==='income'?'':'Pay ')+r.name),...(r.once?[]:['RRULE:'+RULE[r.every](r)+(r.end?';UNTIL='+d8(r.end)+'T235959':'')]),'TRANSP:TRANSPARENT','BEGIN:VALARM','ACTION:DISPLAY','DESCRIPTION:'+safe(r.name),'TRIGGER:PT0S','END:VALARM','END:VEVENT');
+  }
+  return[...lines,'END:VCALENDAR',''].map(fold).join('\r\n');
+}
+// On an iPhone the file goes through the share sheet: opening it from a mail is what adds it to Calendar there.
+async function toCalendar(list){
+  if(!list.length)return toast('Add a bill first.');const phone=/^iP/.test(device),name='bills.ics',file=new File([calendar(list)],name,{type:'text/calendar'});
+  if(phone&&navigator.canShare?.({files:[file]}))try{await navigator.share({files:[file]});return toast('If you chose Mail, open that mail and tap the file to add it to Calendar.')}catch(e){if(e.name==='AbortError')return}
+  savefile(name,await file.text());toast(phone?'Open the file to add it to Calendar.':'bills.ics is saved. To use it on the iPhone, mail it to yourself and tap it there.');
+}
 const firstAcct=f=>live(S.accounts).find(f)?._id;
 const trade=(sell,x={})=>{const c=firstAcct(a=>a.unit==='EGP'),o=firstAcct(a=>isGold(a.unit))||firstAcct(a=>a.unit!=='EGP');if(!c||!o)return toast('Add a pound account and a gold or currency account first.');openForm('trade',{sell,acct:sell?o:c,to:sell?c:o,date:today(),...x})};
 // Records a repeating entry for its waiting date, or for every date up to today at once.
 async function record(id,all){
-  const r=byId('recur',id),days=all?dues(r,today()):[r.next],cols={},done=[];
+  const r=byId('recur',id),days=all?dues(r,today()):[r.next],cols={},done=[];if(over(r))return;
   // The entry id includes the due date, so recording the same bill on two devices makes one entry.
   for(const d of days){const tid='r-'+id+'-'+d;if(allTx().some(t=>t._id===tid&&!t.deleted))continue;
     (cols[findCol('tx',tid)]||={})[tid]={type:r.type,amount:r.amount,acct:r.acct,date:d>today()?today():d,cat:r.cat,payee:r.name,note:'',to:null,toAmount:null,deleted:false}}
@@ -1054,7 +1188,8 @@ const A={
   openForm('tx');$('i-type').value='expense';$('i-catE').value=c;$('i-amount').value=left||'';$('i-note').value='Zakat '+y;sync()}),
  newkey:()=>openForm('newkey'),lock:()=>store.lock(),forget:()=>{if(confirm('Remove your budget and key from this device? The encrypted copy on GitHub stays.'))store.forget()},
  setup:()=>run(async()=>{const t=await store.code();try{await navigator.clipboard.writeText(t);toast('Setup code copied. Send it to yourself, then paste it in the app on the other device.')}catch{prompt('Copy this setup code:',t)}}),
- tx:k=>{openForm('tx');if(k){$('i-type').value=k;sync()}},accounts:()=>openForm('accounts'),cats:()=>openForm('cats'),recur:k=>{openForm('recur');if(k==='income'){$('i-type').value='income';$('i-every').value='month';if(zk().pay&&!recur('income').length){$('i-name').value='Salary';$('i-amount').value=zk().pay}}else if(EVERY[k])$('i-every').value=k;sync()},goals:()=>openForm('goals'),
+ bill:k=>{openForm('tx');$('i-type').value='bill';$('i-when').value=k||'paid';sync();$('i-payee').focus()},
+ tx:k=>{openForm('tx');if(k){$('i-type').value=k;sync()}},accounts:()=>openForm('accounts'),cats:()=>openForm('cats'),recur:k=>{openForm('recur');if(k==='income'){$('i-type').value='income';$('i-every').value='month';if(zk().pay&&!recur('income').length){$('i-name').value='Salary';$('i-amount').value=zk().pay}}else if(EVERY[k]||k==='once')$('i-every').value=k;sync()},goals:()=>openForm('goals'),
  price:id=>openForm('prices',id?{unit:id}:undefined),count:id=>openForm('count',byId('accounts',id)),
  'edit-tx':id=>openForm('tx',allTx().find(t=>t._id===id)),'edit-moves':id=>openForm('moves',byId('moves',id)),
  close:()=>close(),
@@ -1062,8 +1197,16 @@ const A={
  undo:(id,b)=>{const x=shownT[b.dataset.i];run(async()=>{await undo({col:x.col,id:x.r._id,e:x.e});toast('Undone')},'undo:'+b.dataset.i)},
  moreA:()=>{moreA+=200;drawActivity()},moreT:()=>{moreT+=200;drawTrace()},
  starter:()=>run(async()=>{const r=[];for(const[n,t]of[['Food','expense'],['Gas','expense'],['Transport','expense'],['Travel','expense'],['Rent and home','expense'],['Phone and internet','expense'],['Health','expense'],['Family','expense'],['Leisure','expense'],['Salary','income'],['Other income','income']])r.push(await save('cats','c-'+n.toLowerCase().replace(/\W+/g,'-'),{name:n,type:t,limits:{},deleted:false}));toast('Categories added',r.filter(Boolean))},'starter:'),
- post:id=>run(()=>record(id,false),'bill:'+id),postall:id=>run(()=>record(id,true),'bill:'+id),
+ pay:id=>{const r=byId('recur',id);openForm('pay',{bill:id,due:r.next,name:r.name,type:r.type,amount:String(r.amount),acct:r.acct,date:today()})},
+ post:id=>byId('recur',id)?.vary?A.pay(id):run(()=>record(id,false),'bill:'+id),postall:id=>run(()=>record(id,true),'bill:'+id),
  skip:id=>run(async()=>{const r=byId('recur',id),x=await save('recur',id,{next:nextDue(r)},'Skipped');toast(r.name+' skipped',[x])},'bill:'+id),
+ // Fills in one of the usual entries. Nothing is saved until you press Save.
+ usual:(_,b)=>{const x=usualNow[b.dataset.i];form.touched=true;form.fresh=false;form.guessed=false;$('i-payee').value=x.payee;$('i-acct').value=x.acct;$('i-catE').value=x.cat&&!byId('cats',x.cat)?.deleted?x.cat:'';$('i-amount').value=x.amount??'';sync();clearError();keepDraft();(x.amount?$('form').querySelector('.go'):$('i-amount')).focus()},
+ makebill:k=>{const t=forgotten().find(x=>x.k===k)?.t;if(!t)return;openForm('recur');for(const[i,v]of Object.entries({name:t.payee.trim(),amount:t.amount,acct:t.acct,catE:t.cat||'',next:plusMonths(t.date,1)}))$('i-'+i).value=v;sync()},
+ nobill:k=>run(async()=>{const x=await save('plan','hints',{no:[...(byId('plan','hints')?.no||[]),k],deleted:false});toast('It will not be suggested again.',x?[x]:[])},'nobill:'+k),
+ remind:id=>toCalendar([byId('recur',id)]),remindall:()=>toCalendar(live(S.recur).filter(r=>!over(r)&&!/day$/.test(r.every))),
+ moreform:()=>{form.more=true;sync();$('form').querySelector('[data-f=ends]:not([hidden]) select,[data-f=firm] input')?.focus()},
+ fixit:()=>{$('i-type').value='adjust';form.touched=true;sync();$('i-amount').focus()},
  newcat:()=>{form.fresh=!form.fresh;form.touched=true;form.guessed=false;$('i-catE').value=$('i-catI').value='';sync();if(form.fresh)$($('i-type').value==='income'?'i-newI':'i-newE').focus()},
  pick:(id,b)=>{const s=$('i-'+b.dataset.f);form.touched=true;if(b.dataset.f!=='type')form.fresh=false;s.value=s.value===id&&b.dataset.f!=='type'?'':id;form.guessed=false;sync()},
  hide:()=>{hid=!hid;remember('hide',hid?'1':'');['v-home','v-plan','v-accounts','a-summary','activity','trace'].forEach(i=>$(i).textContent='');draw();if(view==='plan'&&planTab==='whatif')drawChanges()},
