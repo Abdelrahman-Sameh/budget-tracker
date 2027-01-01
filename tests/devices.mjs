@@ -22,6 +22,8 @@ try{
       fill:o=>d.js(`for(const[k,v]of Object.entries(${JSON.stringify(o)})){const e=document.getElementById(k);e.value=v;e.dispatchEvent(new Event('input',{bubbles:true}))}`),
       click:q=>d.js(`(()=>{const e=[...document.querySelectorAll('button,a')].find(x=>x.offsetParent&&(x.matches(${JSON.stringify(/^[.#[]/.test(q)?q:'nope')})||x.textContent.trim()===${JSON.stringify(q)}));if(!e)throw Error('no button '+${JSON.stringify(q)});e.click()})()`),
       save:async()=>{await d.click('Save');await until(()=>d.js(`!document.getElementById('dlg').open`),'dialog closes').catch(async e=>{throw Error(e.message+': '+await d.js(`document.getElementById('err').textContent`))})},
+      // Waits until the app has finished saving and has drawn the result, however busy the PC is.
+      idle:async()=>{await wait(150);await until(()=>d.js(`document.getElementById('sync').textContent!=='Saving…'`),name+' finishes saving',15000);await d.js('new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)))')},
       go:async v=>{await d.js(`location.hash=${JSON.stringify(v)}`);await wait(250)},reload:()=>c('Page.reload'),pull:()=>d.js('store.pull().catch(()=>{})'),
       shot:async f=>{if(!shots)return;const h2=await d.js('document.documentElement.scrollHeight');await c('Emulation.setDeviceMetricsOverride',{width:w,height:f.includes('dlg')?h:Math.min(h2,2600),deviceScaleFactor:1,mobile});await wait(250);const r=await c('Page.captureScreenshot',{format:'png'});fs.writeFileSync(path.join(shots,f+'.png'),Buffer.from(r.data,'base64'));await c('Emulation.setDeviceMetricsOverride',{width:w,height:h,deviceScaleFactor:mobile?2:1,mobile})}};
     return d;

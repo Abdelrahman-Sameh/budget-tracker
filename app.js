@@ -174,7 +174,7 @@ function project(f,list,ev){
     const y=i/12,gk=gy**y,fk=fy**y,lk=ly**y,buy=n=>{if(bg){q.EGP-=n;q.G24+=n/(bg*gk)}};
     if(i){
       for(const u in x.inn)add(u,x.inn[u]);for(const u in x.out)add(u,-x.out[u]*lk);for(const u in x.set)add(u,x.set[u]);
-      q.EGP+=sum('earn')+sum('less')-sum('more')-x.days*ev*lk;buy(sum('goldm'));
+      q.EGP+=sum('earn')+sum('less')-sum('more')-(x.ever??x.days*ev)*lk;buy(sum('goldm'));
     }
     for(const c of list)if(c.at===i){
       if(c.k==='once')q.EGP-=c.v;else if(c.k==='get')q.EGP+=c.v;else if(c.k==='gold1')buy(c.v);
@@ -215,6 +215,20 @@ function untilPay(){
   const got=txs().find(x=>x._id==='r-'+r._id+'-'+prev),pay=(got?inEgp(got):recEgp(r))*(start>prev?daysTo(start,next)/daysTo(prev,next):1);
   const spent=txs().filter(x=>x.type==='expense'&&!isZakat(x)&&x.date>=start&&x.date<=t).reduce((n,x)=>n+inEgp(x),0),bills=recur('expense').reduce((n,x)=>n+recEgp(x)*dues(x,plusDays(next,-1)).length,0),days=daysTo(t,next);
   return{r,next,start,part:start>prev,pay,spent,bills,left:pay-spent-bills,days};
+}
+// What the coming months bring in three cases: only bills, spending as usual, and every limit used up.
+// A limit holds everything in its category, bills too, so only what the bills leave of it is added. Categories without a limit go on as usual.
+function ahead(n=12){
+  const t=today(),m=t.slice(0,7),months=Array.from({length:n+1},(_,i)=>addMonth(m,i)),f=flows([t,...months.map(monthEnd)]),list=costs(),e=everyday(list);
+  const caps=live(S.cats).filter(c=>c.type==='expense'),capped=k=>new Set(caps.filter(c=>limitFor(c,k)>0).map(c=>c._id)),from=plusDays(t,1-e.days),bills=recur('expense').map(r=>({cat:r.cat,v:recEgp(r),d:dues(r,monthEnd(months.at(-1)))}));
+  const rows=months.map((k,i)=>{
+    const x=f[i+1],sp=monthSum(k,'expense'),on=capped(k),due={};for(const b of bills)due[b.cat]=(due[b.cat]||0)+b.v*b.d.filter(d=>d<=monthEnd(k)&&(!i||d>monthEnd(months[i-1]))).length;
+    const cats=caps.filter(c=>on.has(c._id)).map(c=>{const limit=limitFor(c,k),used=(sp.by[c._id]||0)+(due[c._id]||0);return{c,limit,used,rest:Math.max(0,limit-used)}}),rest=cats.reduce((s,c)=>s+c.rest,0);
+    const free=e.perDay===null?0:between(list.filter(y=>!on.has(y.cat)),from,t).ever/e.days*x.days;
+    return{m:k,days:x.days,inn:monthSum(k,'income').total+sumEgp(x.inn),fixed:sp.total+sumEgp(x.out),cats,rest,free,extra:{bills:0,usual:(e.perDay||0)*x.days,limits:rest+free}};
+  });
+  const plan=k=>{const q=project(f.map((x,i)=>i?{...x,ever:rows[i-1].extra[k]}:x),[],0);return rows.map((r,i)=>({left:r.inn-r.fixed-r.extra[k],total:q[i+1].total,cash:q[i+1].cash}))};
+  return{rows,e,any:rows[0].cats.length>0,bills:plan('bills'),usual:plan('usual'),limits:plan('limits')};
 }
 // This month and next month: what is spent, what is still to come, and the pounds left.
 function outlook(){
@@ -704,6 +718,11 @@ function todoList(w,sp,caps){
   const s=prices.status();if(s.published&&Date.now()-new Date(s.published)>36e5*12)row(CLOCK,'Egyptian prices are old','From '+tm(s.published)+'. GitHub is late with collecting them.'); // up to 10.5 hours is normal
   return out.concat(soon.map(dueRow));
 }
+// Home: one line on what is left when every limit is used up this month.
+function limitLine(){
+  const a=ahead(0);if(!a.any)return'';const x=a.limits[0];
+  return`<div class="card flush"><ul class="list entries"><li><a class="entry" href="#plan/forecast"><span class="main">If you use up every limit this month<span class="small">${x.left<0?`${about(-x.left)} EGP more than your income`:about(x.left)+' EGP of its income left over'}. Net worth then ${about(x.total)} EGP</span></span>${CHEV}</a></li></ul></div>`;
+}
 // Home: what can be spent until the next salary.
 function payCard(){
   const x=untilPay();
@@ -774,7 +793,7 @@ const V={
   return`<div class="two home"><div class="col">
   ${part(1,`<p class="soft">Net worth, at cautious prices</p><p class="big worth">${unit(egp(w.total))}</p>${move!==null&&Math.abs(move)>=1?`<p class="soft"><b class="${move>0?'up':''}">${signed(move)}</b> since ${showD(base).slice(0,-5)}</p>`:''}
   ${parts.length?`<div class="own"><div class="share" aria-hidden="true">${parts.map(([k])=>`<i class="${k}" style="flex:${w[k]/gross} 1 0"></i>`).join('')}</div><div class="field">${parts.map(([k,l])=>`<div class="cell"><span class="big">${whole(w[k])}</span><span class="name"><i class="${k}"></i>${l}</span><span class="part">${nf(w[k]/gross*100,1)}%</span></div>`).join('')}</div></div>`:''}${marketBlock()}`)}
-  ${part(3,payCard())}
+  ${part(3,payCard()+limitLine())}
   ${part(4,`<div class="head"><h2>Spent in ${month}</h2><a href="#activity/summary">Summary</a></div><div class="card">${paceChart(cl,sp.total)}
   ${cats.length?catBars(cats.slice(0,5)):'<p style="margin-top:6px">No spending recorded yet this month. Press Add entry (+) to add the first.</p>'}
   <div class="stats"><div><p class="big">${signed(inc.total-sp.total)}</p><p class="small">Kept this month</p></div><div>${cap?`<p class="big">${egp(Math.max(0,cap-used)/daysLeft)}</p><p class="small">Left within limits, per day</p>`:`<p><a href="#plan/limits">Set limits</a></p><p class="small">to see what is left per day</p>`}</div></div></div>`)}</div>
@@ -868,12 +887,14 @@ function aheadShort(){
 }
 // Plan opens as a list that says how each part stands.
 function planList(){
+  const fc=ahead(1);
   const m=today().slice(0,7),sp=monthSum(m,'expense'),caps=live(S.cats).filter(c=>c.type==='expense'&&limitFor(c,m)>0),over=caps.filter(c=>(sp.by[c._id]||0)>limitFor(c,m)).length;
   const any=live(S.recur).length,yb=yearly('expense'),yi=yearly('income'),gs=live(S.goals),mv=live(S.moves).filter(x=>!x.done).length,ys=zakatYears(),z=ys&&zakatStatement(ys.next.date),o=outlook(),pic=d=>`<span class="ic">${SVG(d)}</span>`;
   const best=gs.map(g=>{const a=g.acct&&byId('accounts',g.acct),h=a?balance(a)*(price(a.unit,today())??0):worth().total;return[g.name,Math.max(0,Math.min(100,h/g.target*100))]}).filter(g=>g[1]<100).sort((a,b)=>b[1]-a[1])[0];
   return`<div class="two"><div class="col"><div class="card flush" style="order:1"><ul class="list entries">
   ${goRow('plan/bills',pic('M3.5 7a2 2 0 0 1 2-2h13a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2zM3.5 10h17M8 3v4M16 3v4'),'Bills and salary',any?[yb?egp(yb/12)+' of bills':'',yi?egp(yi/12)+' of income':''].filter(Boolean).join(', ')+' a month':'Add your salary and your bills')}
   ${goRow('plan/limits',pic('M4 17a8 8 0 1 1 16 0M12 17l4-5'),'Spending limits',caps.length?over?`<span class="bad">${over} of ${caps.length} over the limit</span>`:'All '+caps.length+' within the limit':'No limits set')}
+  ${goRow('plan/forecast',pic('M4 20V10M10 20V4M16 20v-7M22 20H2'),'Forecast',fc.any?`Every limit used: <span class="${fc.limits[1].left<0?'bad':''}">${about(fc.limits[1].left)} EGP</span> left in ${parseD(fc.rows[1].m).toLocaleDateString('en-GB',{month:'long'})}`:'What is left of your salary and net worth')}
   ${goRow('plan/goals',pic('M5 21V4h13l-3 4 3 4H5'),'Goals',[best?esc(best[0])+', '+nf(best[1],0)+'% there':gs.length?'All reached':'No goals yet',mv?mv+(mv===1?' planned move':' planned moves'):''].filter(Boolean).join('. '))}
   ${goRow('plan/whatif',pic('M3 17l6-6 4 4 8-9M15 6h6v6'),'What if','Try a change before you make it')}
   ${goRow('plan/zakat',pic('M20 14.5A8.5 8.5 0 0 1 9.5 4 8.5 8.5 0 1 0 20 14.5z'),'Zakat',ys?z.ok?'About '+egp(z.left)+' on '+showD(ys.next.date):'Next on '+showD(ys.next.date):'Choose your zakat day')}</ul></div></div>
@@ -894,8 +915,22 @@ const P={
   ${any?`<div class="card">${aheadCard()}</div>`:''}`},
  limits(){
   const m=today().slice(0,7),sp=monthSum(m,'expense'),list=costs(),used=c=>sp.by[c._id]||0,over=c=>limitFor(c,m)>0&&used(c)>limitFor(c,m),cs=live(S.cats).sort((a,b)=>a.type.localeCompare(b.type)||over(b)-over(a)||used(b)-used(a)||a.name.localeCompare(b.name));
-  return`<div class="card"><div class="head"><h2>This month</h2><div class="row">${cs.length?'':btn('starter','Add common categories')}${btn('cats','Add category','','go')}</div></div>${cs.length?'<p class="hint">Tap a category to set or change its limit.</p>':''}
+  return`<div class="card"><div class="head"><h2>This month</h2><div class="row">${cs.length?'':btn('starter','Add common categories')}${btn('cats','Add category','','go')}</div></div>${cs.length?'<p class="hint">Tap a category to set or change its limit. <a href="#plan/forecast">See what is left if you use them all</a></p>':''}
   <ul class="list entries">${cs.map(c=>{const l=limitFor(c,m),u=sp.by[c._id]||0,h=c.type==='expense'&&u?heading(c,list):null,on=h!==null?`, heading for ${about(h)} EGP this month`:'';return`<li><button class="entry" data-act="edit-cats" data-id="${esc(c._id)}">${icon(c.name,c.type==='income')}<span class="main">${esc(c.name)}${c.type==='income'?'<span class="small">Income</span>':l?`<span class="bar"><i class="${u>l?'over" style="':tint(c.name)||'" style="'};width:${Math.min(100,u/l*100)}%"></i></span><span class="small ${u>l||h>l?'bad':''}">${egp(u)} of ${egp(l)}${u>l?', over by '+egp(u-l):', '+egp(l-u)+' left'}${on}</span>`:`<span class="small">${egp(u)} spent${on}, no limit</span>`}</span></button></li>`}).join('')||'<li class="empty">No categories yet. Add the common ones, or your own.</li>'}</ul></div>`},
+ forecast(){
+  const a=ahead(),r=a.rows[1],x=a.limits[1],mon=k=>parseD(k).toLocaleDateString('en-GB',{month:'long'}),end=i=>'End of '+parseD(a.rows[i].m).toLocaleDateString('en-GB',{month:'short',...(a.rows[i].m.slice(0,4)===today().slice(0,4)?{}:{year:'numeric'})});
+  const kinds=[['bills','Only bills'],...(a.e.perDay!==null?[['usual','As usual']]:[]),...(a.any?[['limits','All limits']]:[])],n=v=>`<span class="${v<0?'bad':''}">${about(v)}</span>`,head=cols(['EGP',...kinds.map(k=>k[1])]);
+  const table=(is,key,name)=>`<table class="cases">${head}<tbody>${is.map(i=>line(name(i),kinds.map(([k])=>n(a[k][i][key])))).join('')}</tbody></table>`,dry=a.any&&a.limits.findIndex(c=>c.cash<0);
+  const sum=r.cats.reduce((s,c)=>s+c.limit,0);
+  return`<div class="two"><div class="col"><div class="card" style="order:1">${a.any?`<div class="head"><h2>If you use up every limit in ${mon(r.m)}</h2></div>
+  <p class="big answer ${x.left<0?'bad':''}">${unit(egp(Math.abs(x.left)))}</p><p>${r.inn?x.left<0?'more than your income of that month. It comes from your savings.':`left over from an income of <b>${egp(r.inn)}</b>${hid?'':' ('+nf(x.left/r.inn*100,0)+'%)'}`:'would come from your savings, because no income is planned.'}</p>
+  <table style="margin-top:12px"><tbody>${line('Income',[egp(r.inn)])}${line('Planned bills',[signed(-r.fixed)])}${line('The rest of your limits',[signed(-r.rest)])}${a.e.perDay!==null?line('Categories without a limit, as usual',[signed(-r.free)]):''}${line('<b>Left over</b>',[`<b class="${x.left<0?'bad':''}">${x.left<0?signed(x.left):egp(x.left)}</b>`])}</tbody></table>`:`<div class="head"><h2>If you use up every limit</h2></div><p class="soft">Set a monthly limit for your categories first. This then shows what would be left of your salary and your net worth.</p><p style="margin-top:12px"><a class="btn" href="#plan/limits">Set limits</a></p>`}
+  ${r.inn?'':`<p style="margin-top:12px">${btn('recur','Add salary','income')}</p>`}</div>
+  ${a.any?`<div class="card flush" style="order:4"><div class="head" style="padding-top:12px"><h2>Your limits in ${mon(r.m)}</h2><span class="small">${egp(sum)}${r.inn&&!hid?', '+nf(sum/r.inn*100,0)+'% of income':''}</span></div><p class="hint">Tap one to change it. The figures above follow.</p><ul class="list entries">${[...r.cats].sort((p,q)=>q.limit-p.limit).map(({c,limit,used})=>`<li><button class="entry" data-act="edit-cats" data-id="${esc(c._id)}">${icon(c.name)}<span class="main">${esc(c.name)}${used?`<span class="small ${used>limit?'bad':''}">${egp(used)} of it is bills${used>limit?', more than the limit, so the bills count':''}</span>`:''}</span><span class="amt">${egp(limit)}</span></button></li>`).join('')}</ul></div>`:''}</div>
+  <div class="col"><div class="card" style="order:2"><div class="head"><h2>Left over from your income</h2></div>${table([0,1],'left',i=>mon(a.rows[i].m))}</div>
+  <div class="card" style="order:3"><div class="head"><h2>Your net worth then</h2></div><p class="soft">Now ${egp(worth().total)}, at cautious prices.</p>${table([0,1,3,6,12],'total',end)}
+  ${dry>=0&&dry!==false?`<div class="note"><span>With every limit used up, your pounds would run out in ${showM(a.rows[dry].m)}.</span></div>`:''}
+  <details><summary>What these mean</summary><ul class="plain"><li><b>Only bills:</b> you pay planned bills and nothing else.</li><li><b>As usual:</b> bills, and your everyday spending of the last 90 days.${a.e.perDay===null?' It appears after 14 days of entries.':''}</li><li><b>All limits:</b> every limit is spent in full, each month. Bills inside a limit are not counted twice.</li></ul><p class="small" style="margin-top:8px">An estimate with today's prices and your planned income. Zakat is not taken off: see <a href="#plan/zakat">Zakat</a>.</p></details></div></div></div>`},
  goals(){return`<div class="cols"><div><div class="head"><h2>Goals</h2>${btn('goals','Add')}</div><ul class="list">${live(S.goals).map(g=>{const a=g.acct&&byId('accounts',g.acct),h=a?balance(a)*(price(a.unit,today())??0):worth().total,left=g.target-h;let s=egp(h)+' of '+egp(g.target);if(left<=0)s+=', reached';else if(g.by){const n=(parseD(g.by)-parseD(today()))/2629800000;s+=n>0?', '+egp(left/Math.max(1,n))+' a month until '+showD(g.by):', target date passed'}
    return`<li><div class="main">${esc(g.name)}<div class="bar"><i class="save" style="width:${Math.max(0,Math.min(100,h/g.target*100))}%"></i></div><div class="small">${esc(s)}</div></div>${btn('edit-goals','Edit',g._id,'link')}</li>`}).join('')||'<li class="empty">No goals yet. For example: a car, or six months of spending.</li>'}</ul></div>
   <div><div class="head"><h2>Planned moves</h2>${btn('moves','Add')}</div><ul class="list">${live(S.moves).sort((a,b)=>(a.done?1:0)-(b.done?1:0)).map(x=>{const k=moveState(x);return`<li class="wrapm"><div class="main">${esc(k.name)}<div class="small ${k.bad?'bad':''}">${esc(k.text)}</div></div><div class="row">${x.done?'':btn('domove','Do it',x._id)}${btn('edit-moves','Edit',x._id,'link')}</div></li>`}).join('')||'<li class="empty">Nothing planned. For example: sell euros for cash when the price is right.</li>'}</ul></div>
@@ -1103,7 +1138,7 @@ function paint(el,h){
   if(more)el.querySelector('details')?.setAttribute('open','');if(key)el.querySelector(key)?.focus({preventScroll:true});
 }
 // The name of the page, and where Back leads: nothing on the four sections themselves.
-const PLANS={bills:'Bills and salary',limits:'Spending limits',goals:'Goals',whatif:'What if',zakat:'Zakat',statement:'Zakat statement'};
+const PLANS={bills:'Bills and salary',limits:'Spending limits',forecast:'Forecast',goals:'Goals',whatif:'What if',zakat:'Zakat',statement:'Zakat statement'};
 function where(){
   if(view==='accounts'&&page)return{title:page==='prices'?'Prices':live(S.accounts).find(a=>a._id===page)?.name||'Account',up:['accounts','Accounts']};
   if(view==='plan'&&page){const r=live(S.recur).find(r=>r._id===page);return{title:r?.name||'Bill',up:['plan/bills','Bills and salary']}}

@@ -25,7 +25,7 @@ To add a phone, open **Settings** (the gear) on the first device, press **Copy s
 - **Home** shows your total, what is to do, what is left until your salary, and this month. **+** records spending, a bill or income.
 - **Activity** lists every entry. **History** there shows every change, and can undo it.
 - **Accounts** shows each account at a cautious, a global and an Egyptian price, and is for buying and selling.
-- **Plan** has bills (also as calendar reminders), limits, goals, "What if" and zakat.
+- **Plan** has bills (also as calendar reminders), limits, a forecast, goals, "What if" and zakat.
 - **Settings > Download backup** saves a copy. That file is not encrypted.
 
 ## Try it and test it
